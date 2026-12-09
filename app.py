@@ -37,6 +37,19 @@ except Exception:
     st.error("⚠️ Streamlit Secrets에 GEMINI_API_KEY가 설정되지 않았습니다.")
     st.stop()
 
+# 색상 헬퍼 함수 (한국 기준: 상승/호재=붉은색, 보통=초록색, 하락/악재=파란색)
+COLOR_RED = "#ff4b4b"    # 상승 · 강세 · 포착 · 통과
+COLOR_GREEN = "#22c55e"  # 보통 · 중립
+COLOR_BLUE = "#3b82f6"   # 하락 · 약세 · 미포착 · 미달
+
+def get_rs_color_and_label(rs_score):
+    if rs_score >= 80:
+        return COLOR_RED, "강세 (주도주)"
+    elif rs_score >= 50:
+        return COLOR_GREEN, "보통 (중립)"
+    else:
+        return COLOR_BLUE, "약세 (부진)"
+
 # 상단 타이틀 및 시장 전환 스위치
 col_title, col_market = st.columns([3, 1.4])
 with col_title:
@@ -70,15 +83,15 @@ with st.sidebar:
     )
     st.markdown("---")
     st.markdown("""
-    **📌 4대 퀀트 엔진 탑재 내역**
+    **📌 4대 퀀트 엔진 및 색상 기준**
     * **🚦 시장 신호등:** 지수 50·200일선 기반 장세 진단
-    * **💪 상대강도(RS):** 지수 대비 초과수익 백분위 (80↑ 주도주)
-    * **🔥 VCP 포착:** 돌파 직전 변동성 축소(매물 소화) 감지
-    * **🛡️ 손절가 산출:** 피벗 -7% / 20일선 기준 리스크 관리가
-    """)
+    * **💪 상대강도(RS):** <span style='color:#ff4b4b;font-weight:bold;'>80↑ 강세</span> / <span style='color:#22c55e;font-weight:bold;'>50~79 보통</span> / <span style='color:#3b82f6;font-weight:bold;'>50↓ 약세</span>
+    * **🔥 VCP 패턴:** <span style='color:#ff4b4b;font-weight:bold;'>포착 완료</span> / <span style='color:#3b82f6;font-weight:bold;'>미포착</span>
+    * **🛡️ 권장 손절가:** 피벗 -7% / 20일선 기준 리스크 관리가
+    """, unsafe_allow_html=True)
 
 # =====================================================================
-# 1. [시장 신호등] 지수 추세 분석 함수
+# 1. [시장 신호등] 지수 추세 분석 함수 (기존 신호등 유지)
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_market_regime(is_kr):
@@ -353,7 +366,7 @@ def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
             '시가총액_정렬': marcap_uk,
             '시가총액_표시': marcap_str,
             '종가_표시': f"{curr_p:,}원",
-            '손절가_표시': f"{stop_p:,}원<br><span style='font-size:13px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
+            '손절가_표시': f"{stop_p:,}원<br><span style='font-size:13px; color:{COLOR_BLUE};'>({tech['stop_pct']}%)</span>",
             '6개월최고가대비': tech['diff_6m'],
             '52주최고가대비': tech['diff_52w'],
             '거래대금_정렬': amount_uk,
@@ -400,7 +413,7 @@ def fetch_kr_news_and_supply(ticker):
     return (" / ".join(news_titles[:4]) if news_titles else "최근 특이 뉴스 없음"), supply_info
 
 # =====================================================================
-# 5. [미국 주식] 차트 + 실제 재무/뉴스 수집 엔진
+# 5. [미국 주식] 차트 + 실제 재무(시가총액 포함)/뉴스 수집 엔진
 # =====================================================================
 def get_us_1y_ohlcv(ticker):
     try:
@@ -433,7 +446,7 @@ def get_us_1y_ohlcv(ticker):
 
     return None
 
-def fetch_us_real_fundamentals(ticker, tech):
+def fetch_us_real_fundamentals(ticker, tech, fallback_marcap_b=0.0):
     est_growth = round(max(5.0, min(65.0, 12.0 + tech['rs_raw'] * 0.4)), 1)
     est_per = round(max(10.0, min(45.0, 18.0 + (tech['diff_52w'] + 20) * 0.4)), 1)
     result = {
@@ -444,10 +457,34 @@ def fetch_us_real_fundamentals(ticker, tech):
         'per': est_per,
         'pbr': 3.2,
         'peg': round(est_per / est_growth, 2),
-        'marcap_b': None,
+        'marcap_b': fallback_marcap_b if fallback_marcap_b > 0 else None,
         'name': ticker,
         'sector': 'US Equity'
     }
+
+    # 1순위: Yahoo Finance v7 Quote API (시가총액, Forward PE, EPS, 기업명 확실하게 반환)
+    try:
+        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+        q7_url = f"https://query1.finance.yahoo.com/v7/finance/quote?symbols={ticker}"
+        r7 = requests.get(q7_url, headers=headers, timeout=4)
+        if r7.status_code == 200:
+            q_list = r7.json().get('quoteResponse', {}).get('result', [])
+            if q_list:
+                q_item = q_list[0]
+                if q_item.get('marketCap'):
+                    result['marcap_b'] = round(float(q_item['marketCap']) / 1_000_000_000, 1)
+                if q_item.get('shortName'):
+                    result['name'] = q_item['shortName']
+                if q_item.get('forwardPE') and float(q_item['forwardPE']) > 0:
+                    result['per'] = round(float(q_item['forwardPE']), 1)
+                elif q_item.get('trailingPE') and float(q_item['trailingPE']) > 0:
+                    result['per'] = round(float(q_item['trailingPE']), 1)
+                if q_item.get('priceToBook') and float(q_item['priceToBook']) > 0:
+                    result['pbr'] = round(float(q_item['priceToBook']), 2)
+    except Exception:
+        pass
+
+    # 2순위: Yahoo Finance v10 quoteSummary API (이익성장률, 영업이익률, ROE, 부채비율)
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
         url = f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{ticker}?modules=financialData,defaultKeyStatistics,price,summaryProfile"
@@ -498,6 +535,7 @@ def fetch_us_real_fundamentals(ticker, tech):
                 result['peg'] = round(result['per'] / result['growth'], 2)
     except Exception:
         pass
+
     return result
 
 def fetch_us_yahoo_news(ticker):
@@ -514,7 +552,7 @@ def fetch_us_yahoo_news(ticker):
                     titles.append(t.text.strip())
     except Exception:
         pass
-    return " / ".join(titles) if titles else "최근 주요 영문 뉴스 헤드라인 없음"
+    return " / ".join(titles) if titles else ""
 
 def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
     ticker = item['ticker']
@@ -532,10 +570,18 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
         if not (tech['is_above_200'] or tech['is_uptrend'] or tech['pass_weinstein']):
             return None
 
-    fund = fetch_us_real_fundamentals(ticker, tech)
-    mcap_b = fund['marcap_b'] if fund['marcap_b'] else item.get('marcap_b', 0.0)
+    fallback_mcap = item.get('marcap_b', 0.0)
+    fund = fetch_us_real_fundamentals(ticker, tech, fallback_marcap_b=fallback_mcap)
+    mcap_b = fund['marcap_b'] if fund['marcap_b'] else fallback_mcap
     disp_name = item.get('name') if item.get('name') != ticker else fund['name']
     disp_sector = item.get('sector') if item.get('sector') != 'US Equity' else fund['sector']
+
+    if mcap_b >= 1000:
+        mcap_str = f"${mcap_b / 1000:.2f}T"
+    elif mcap_b > 0:
+        mcap_str = f"${mcap_b:,.1f}B"
+    else:
+        mcap_str = "집계중"
 
     return {
         '시장': 'US',
@@ -543,9 +589,9 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
         '종목명': disp_name,
         '업종': f"{disp_sector} · {item.get('exchange', 'US')}",
         '시가총액_정렬': mcap_b,
-        '시가총액_표시': f"${mcap_b}B" if mcap_b > 0 else "N/A",
+        '시가총액_표시': mcap_str,
         '종가_표시': f"${tech['curr_price']:,.2f}",
-        '손절가_표시': f"${tech['stop_loss']:,.2f}<br><span style='font-size:13px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
+        '손절가_표시': f"${tech['stop_loss']:,.2f}<br><span style='font-size:13px; color:{COLOR_BLUE};'>({tech['stop_pct']}%)</span>",
         '6개월최고가대비': tech['diff_6m'],
         '52주최고가대비': tech['diff_52w'],
         '거래대금_정렬': tech['avg_amt_m'],
@@ -567,35 +613,35 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
     }
 
 # =====================================================================
-# 6. [공통] 실제 뉴스 기반 Gemini AI 팩트 코멘트 생성
+# 6. [공통] 종목 종합 한줄평 + 리스크 요약 생성 (뉴스 제목 나열 제거)
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str, price_str, diff_6m, diff_52w, amt_str, vol_ratio, rs_score, is_vcp, growth_rate, opm, roe, per, peg):
     if market == 'KR':
         news_summary, supply_info = fetch_kr_news_and_supply(ticker)
-        extra_context = f"- 수급 동향: {supply_info}\n- 네이버 금융 최신 뉴스: {news_summary}"
+        extra_context = f"- 수급 동향: {supply_info}\n- 최신 뉴스: {news_summary}"
     else:
         us_news = fetch_us_yahoo_news(ticker)
-        extra_context = f"- 야후 파이낸스 최신 실제 뉴스: {us_news}"
+        extra_context = f"- 최신 뉴스: {us_news}" if us_news else "- 최신 뉴스: 별도 특이 헤드라인 없음"
 
-    vcp_str = "VCP 변동성 축소 포착(매물 소화 완료)" if is_vcp else "일반 추세(변동성 축소 미포착)"
+    vcp_str = "VCP 변동성 축소 포착(매물 소화 완료)" if is_vcp else "VCP 미포착(일반 추세)"
 
     prompt = f"""
-    당신은 여의도와 월스트리트를 커버하는 수석 퀀트 애널리스트입니다.
-    '{mode_name}' 관점에서 아래 종목의 **실제 최신 뉴스 헤드라인과 재무·차트 수치**를 근거로 핵심 분석을 작성하세요.
+    당신은 여의도와 월스트리트를 커버하는 수석 주식 애널리스트입니다.
+    '{mode_name}' 관점에서 아래 종목에 대해 투자자가 바로 이해할 수 있는 **완성된 문장 형태의 종합 한줄평과 유의사항**을 작성하세요.
 
-    [종목 실제 팩트]
+    [종목 데이터]
     - 종목: {name} ({ticker}) / 업종: {sector} / 시총: {marcap_str}
     - 현재가: {price_str} / 일평균 거래대금: {amt_str} (최근 거래량 {vol_ratio}%)
     - 차트 위치: 6개월 최고가 대비 {diff_6m}%, 52주 최고가 대비 {diff_52w}% / 상대강도 RS {rs_score}점 / 패턴: {vcp_str}
     - 실적/밸류: 이익성장률 {growth_rate}%, 영업이익률 {opm}%, ROE {roe}%, PER {per}배, PEG {peg}
     {extra_context}
 
-    [작성 규칙]
-    1. 반드시 위 [최신 뉴스]에 나온 실제 이슈와 구체적 수치를 연결해 한국어로 설명하세요.
-    2. 반드시 아래 2줄 형식으로만 출력하세요 (다른 말 금지):
-       • 핵심 포인트: (실제 뉴스 촉매와 실적·RS·차트 강점을 결합한 핵심 1문장)
-       • 확인할 점: (뉴스 또는 밸류에이션·고점 이격상 주의해야 할 구체적 리스크 1문장)
+    [엄격한 작성 규칙]
+    1. 영문 기사 제목을 그대로 복사하거나 말줄임표(...)로 자르지 말고, 뉴스의 핵심 내용을 자연스러운 한국어 투자 의견으로 녹여내세요.
+    2. 반드시 아래 2줄 형식으로만 깔끔하게 출력하세요:
+       • 핵심 한줄평: (실적 모멘텀, 주가 추세, 업황 촉매를 종합한 완성된 한국어 1문장)
+       • 유의사항: (밸류에이션 부담, 고점 대비 하락 추세, 매물 저항 등 주의할 리스크 1문장)
     """
     try:
         res = client.models.generate_content(
@@ -609,11 +655,16 @@ def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str
     except Exception:
         pass
 
-    news_snippet = extra_context.split(": ", 1)[-1][:55]
-    return (
-        f"• 핵심 포인트: RS {rs_score}점(고점대비 {diff_52w}%) 흐름 및 최근 이슈({news_snippet}...) 주목<br>"
-        f"• 확인할 점: 추정 PER {per}배(이익성장 {growth_rate}%) 수준으로 단기 변동성 확대 여부 점검"
-    )
+    # API 일시 지연 시에도 잘린 기사 제목 대신 완성된 문장의 종합 한줄평 출력
+    if diff_6m >= -5.0 and rs_score >= 80:
+        one_liner = f"상대강도 RS {rs_score}점의 강한 주도력을 바탕으로 6개월 신고가 부근에서 실적({growth_rate}% 성장) 기반의 상승 추세를 이어가고 있습니다."
+    elif diff_6m <= -20.0:
+        one_liner = f"6개월 고점 대비 {abs(diff_6m)}% 하락 조정 구간에 머물러 있으며, RS {rs_score}점으로 단기 반등 모멘텀이 약화된 상태입니다."
+    else:
+        one_liner = f"ROE {roe}%와 영업이익 성장률 {growth_rate}%의 펀더멘털을 보유하고 있으나, 전고점({diff_6m}%) 돌파를 위한 추가 수급 유입이 필요한 구간입니다."
+
+    risk_liner = f"현재 PER {per}배(PEG {peg}) 수준으로 실적 가이던스 충족 여부와 거래량({vol_ratio}%) 동반 추세 전환 확인이 필요합니다."
+    return f"• 핵심 한줄평: {one_liner}<br>• 유의사항: {risk_liner}"
 
 # =====================================================================
 # 7. [자동완성 지원] 개별 종목 정밀 진단 엔진
@@ -623,7 +674,6 @@ def diagnose_from_selection(selected_label):
         return None, None
 
     if selected_label.startswith("🇰🇷"):
-        # 형식: "🇰🇷 삼성전자 (005930) | KOSPI"
         code_part = selected_label.split("(")[1].split(")")[0].strip()
         df_kr_all = get_kr_stock_list()
         matched = df_kr_all[df_kr_all['Code'].astype(str).str.zfill(6) == code_part]
@@ -638,17 +688,21 @@ def diagnose_from_selection(selected_label):
             return None, f"'{row_dict['Name']}'의 차트 데이터(최소 200거래일)가 부족합니다."
         return profile, None
     else:
-        # 형식: "🇺🇸 NVDA - NVIDIA Corporation | NASDAQ"
         ticker = selected_label.replace("🇺🇸", "").split(" - ")[0].strip()
         _, _, _, us_idx_ret = get_market_regime(False)
-        item = {'ticker': ticker, 'name': ticker, 'sector': 'US Equity', 'exchange': 'US', 'marcap_b': 0.0}
+
+        # 기존 나스닥/NYSE 유니버스에서 시가총액·업종 정보 매칭
+        us_list = get_us_universe_all()
+        matched_u = next((u for u in us_list if u['ticker'] == ticker), None)
+        item = matched_u if matched_u else {'ticker': ticker, 'name': ticker, 'sector': 'US Equity', 'exchange': 'US', 'marcap_b': 0.0}
+
         profile = process_single_us_stock(item, 0, us_idx_ret, bypass_filter=True)
         if not profile:
             return None, f"티커 '{ticker}'의 데이터를 불러오지 못했습니다."
         return profile, None
 
 # =====================================================================
-# 8. [공통] 테이블 렌더링 (폰트 크기 대폭 확대 + 완벽 가운데 정렬)
+# 8. [공통] 테이블 렌더링 (한국 기준 색상 통일 + 큰 폰트 + 가운데 정렬)
 # =====================================================================
 def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, status_tag=False):
     st.subheader(f"{title_text} ({len(df_sub)}개)")
@@ -663,7 +717,7 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
     df_top = df_sub.sort_values(by=['우선순위점수', sort_col], ascending=[False, False]).head(top_n).reset_index(drop=True)
 
     table_rows = []
-    with st.spinner("🤖 종목별 실시간 뉴스 헤드라인 수집 및 AI 맞춤 분석 중..."):
+    with st.spinner("🤖 종목별 실시간 데이터 수집 및 종합 한줄평 생성 중..."):
         for idx, row in df_top.iterrows():
             comment_html = generate_unified_comment(
                 row['시장'], title_text,
@@ -676,12 +730,22 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
                 row['PER'], row['PEG']
             )
             diff_val = row[high_col_name]
-            diff_str = f"+{diff_val}%" if diff_val > 0 else f"{diff_val}%"
+            if diff_val > 0:
+                diff_html = f"<span style='color:{COLOR_RED}; font-weight:bold;'>+{diff_val}%</span>"
+            elif diff_val < 0:
+                diff_html = f"<span style='color:{COLOR_BLUE}; font-weight:bold;'>{diff_val}%</span>"
+            else:
+                diff_html = f"<span style='color:{COLOR_GREEN}; font-weight:bold;'>0.0%</span>"
 
-            badges = [f"💪RS {row['RS_SCORE']}"]
-            if row['VCP포착']:
-                badges.append("🔥VCP")
-            badge_html = f"<span style='font-size:13.5px; color:#00b4d8; font-weight:600;'>{' · '.join(badges)}</span>"
+            # RS 색상 (강세=붉은색, 보통=초록색, 약세=파란색) & VCP 색상 (포착=붉은색, 미포착=파란색)
+            rs_color, _ = get_rs_color_and_label(row['RS_SCORE'])
+            rs_badge = f"<span style='color:{rs_color}; font-weight:700;'>💪RS {row['RS_SCORE']}</span>"
+            vcp_badge = (
+                f"<span style='color:{COLOR_RED}; font-weight:700;'>🔥VCP 포착</span>"
+                if row['VCP포착']
+                else f"<span style='color:{COLOR_BLUE}; font-weight:600;'>VCP 미포착</span>"
+            )
+            badge_html = f"<span style='font-size:13.5px;'>{rs_badge} · {vcp_badge}</span>"
 
             if row['시장'] == 'US':
                 name_display = f"<span style='font-size:16.5px;'>{row['종목코드']} ({row['종목명']})</span><br><span style='font-size:13px; color:#999;'>{row['업종']}</span><br>{badge_html}"
@@ -689,7 +753,8 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
                 name_display = f"<span style='font-size:17px;'>{row['종목명']}</span><br><span style='font-size:13px; color:#999;'>({row['업종']})</span><br>{badge_html}"
 
             if status_tag and '통과상태' in row:
-                name_display = f"<span style='font-size:13px; color:#ff4b4b; font-weight:bold;'>{row['통과상태']}</span><br>{name_display}"
+                tag_color = COLOR_RED if "올패스" in row['통과상태'] else COLOR_GREEN
+                name_display = f"<span style='font-size:13px; color:{tag_color}; font-weight:bold;'>{row['통과상태']}</span><br>{name_display}"
 
             table_rows.append({
                 "순위": idx + 1,
@@ -697,12 +762,11 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
                 "시가총액": row['시가총액_표시'],
                 "종가": row['종가_표시'],
                 "권장 손절가": row['손절가_표시'],
-                "이전 최고가 대비": diff_str,
+                "이전 최고가 대비": diff_html,
                 "거래대금": row['거래대금_표시'],
                 "핵심 포인트 및 유의사항": comment_html
             })
 
-    # 글자 크기를 16px~17px급으로 대폭 키워 가독성 극대화
     html_parts = [
         '<style>',
         'table.charles-pro { width: 100%; border-collapse: collapse; font-size: 16px; margin: 12px 0 26px 0; }',
@@ -714,13 +778,13 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
         '</style>',
         '<table class="charles-pro"><thead><tr>',
         '<th style="width:65px;">순위</th>',
-        '<th style="width:220px;">종목명 (업종)</th>',
+        '<th style="width:225px;">종목명 (업종)</th>',
         '<th style="width:115px;">시가총액</th>',
         '<th style="width:115px;">종가</th>',
         '<th style="width:115px;">권장 손절가</th>',
         '<th style="width:130px;">이전 최고가 대비</th>',
         '<th style="width:115px;">거래대금</th>',
-        '<th>핵심 포인트 및 유의사항 (실시간 뉴스 · 수급 · 퀀트 팩트)</th>',
+        '<th>핵심 포인트 및 유의사항 (종합 한줄평 · 리스크)</th>',
         '</tr></thead><tbody>'
     ]
 
@@ -732,7 +796,7 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
             f'<td class="c-center">{r["시가총액"]}</td>'
             f'<td class="c-center"><b>{r["종가"]}</b></td>'
             f'<td class="c-center">{r["권장 손절가"]}</td>'
-            f'<td class="c-center"><b>{r["이전 최고가 대비"]}</b></td>'
+            f'<td class="c-center">{r["이전 최고가 대비"]}</td>'
             f'<td class="c-center">{r["거래대금"]}</td>'
             f'<td class="c-left">{r["핵심 포인트 및 유의사항"]}</td>'
             f'</tr>'
@@ -777,24 +841,71 @@ with st.container(border=True):
 
             st.markdown(f"#### 📋 [{prof['종목명']} (`{prof['종목코드']}`)] 정밀 진단 리포트 — `{prof['업종']}`")
 
-            m1, m2, m3, m4, m5, m6 = st.columns(6)
-            m1.metric("현재가", prof['종가_표시'], f"6개월고점 {prof['6개월최고가대비']}%")
-            m2.metric("권장 손절가", prof['손절가_표시'].split('<br>')[0], prof['손절가_표시'].split('(')[1].replace(')</span>', ''))
-            m3.metric("💪 상대강도 (RS)", f"{prof['RS_SCORE']}점", "80↑ 주도주" if prof['RS_SCORE'] >= 80 else "보통/약세")
-            m4.metric("🔥 VCP 패턴", "포착 완료" if prof['VCP포착'] else "미포착", "매물 소화" if prof['VCP포착'] else "변동성 일반")
-            m5.metric("시가총액 / 거래대금", prof['시가총액_표시'], prof['거래대금_표시'])
-            peg_disp = f"{prof['PEG']}" if prof['PEG'] < 50 else "N/A"
-            m6.metric("이익성장 / PEG", f"{prof['이익성장률']}%", f"PER {prof['PER']} / PEG {peg_disp}")
+            # 한국 색상 기준 적용된 6대 핵심 카드 렌더링
+            diff_6m = prof['6개월최고가대비']
+            diff_color = COLOR_RED if diff_6m > 0 else (COLOR_BLUE if diff_6m < 0 else COLOR_GREEN)
+            diff_sign = "+" if diff_6m > 0 else ""
 
-            # 5대 대가 성적표가 절대 2줄로 넘어가지 않도록 한 줄 컴팩트 HTML 렌더링
+            stop_price_only = prof['손절가_표시'].split('<br>')[0]
+            stop_pct_only = prof['손절가_표시'].split('(')[1].replace(')</span>', '')
+
+            rs_color, rs_text = get_rs_color_and_label(prof['RS_SCORE'])
+            vcp_color = COLOR_RED if prof['VCP포착'] else COLOR_BLUE
+            vcp_main = "포착 완료" if prof['VCP포착'] else "미포착"
+            vcp_sub = "매물 소화 완료" if prof['VCP포착'] else "변동성 일반"
+
+            peg_disp = f"{prof['PEG']}" if prof['PEG'] < 50 else "N/A"
+            growth_color = COLOR_RED if prof['이익성장률'] >= 15.0 else (COLOR_GREEN if prof['이익성장률'] > 0 else COLOR_BLUE)
+
+            cards_html = f"""
+            <div style="display:grid; grid-template-columns: repeat(6, 1fr); gap:10px; margin: 10px 0 12px 0;">
+                <div style="background:rgba(128,128,128,0.12); padding:12px; border-radius:8px; text-align:center;">
+                    <div style="font-size:13px; color:#aaa;">현재가</div>
+                    <div style="font-size:21px; font-weight:700; margin:4px 0;">{prof['종가_표시']}</div>
+                    <div style="font-size:12.5px; color:{diff_color}; font-weight:600;">6개월고점 {diff_sign}{diff_6m}%</div>
+                </div>
+                <div style="background:rgba(128,128,128,0.12); padding:12px; border-radius:8px; text-align:center;">
+                    <div style="font-size:13px; color:#aaa;">권장 손절가</div>
+                    <div style="font-size:21px; font-weight:700; margin:4px 0;">{stop_price_only}</div>
+                    <div style="font-size:12.5px; color:{COLOR_BLUE}; font-weight:600;">{stop_pct_only}</div>
+                </div>
+                <div style="background:rgba(128,128,128,0.12); padding:12px; border-radius:8px; text-align:center;">
+                    <div style="font-size:13px; color:#aaa;">💪 상대강도 (RS)</div>
+                    <div style="font-size:21px; font-weight:700; color:{rs_color}; margin:4px 0;">{prof['RS_SCORE']}점</div>
+                    <div style="font-size:12.5px; color:{rs_color}; font-weight:600;">{rs_text}</div>
+                </div>
+                <div style="background:rgba(128,128,128,0.12); padding:12px; border-radius:8px; text-align:center;">
+                    <div style="font-size:13px; color:#aaa;">🔥 VCP 패턴</div>
+                    <div style="font-size:21px; font-weight:700; color:{vcp_color}; margin:4px 0;">{vcp_main}</div>
+                    <div style="font-size:12.5px; color:{vcp_color}; font-weight:600;">{vcp_sub}</div>
+                </div>
+                <div style="background:rgba(128,128,128,0.12); padding:12px; border-radius:8px; text-align:center;">
+                    <div style="font-size:13px; color:#aaa;">시가총액 / 거래대금</div>
+                    <div style="font-size:21px; font-weight:700; margin:4px 0;">{prof['시가총액_표시']}</div>
+                    <div style="font-size:12.5px; color:#ccc; font-weight:600;">일평균 {prof['거래대금_표시']}</div>
+                </div>
+                <div style="background:rgba(128,128,128,0.12); padding:12px; border-radius:8px; text-align:center;">
+                    <div style="font-size:13px; color:#aaa;">이익성장 / PEG</div>
+                    <div style="font-size:21px; font-weight:700; color:{growth_color}; margin:4px 0;">{prof['이익성장률']}%</div>
+                    <div style="font-size:12.5px; color:#ccc; font-weight:600;">PER {prof['PER']} / PEG {peg_disp}</div>
+                </div>
+            </div>
+            """
+            st.markdown(cards_html, unsafe_allow_html=True)
+
+            def badge_pass(flag):
+                if flag:
+                    return f"<span style='color:{COLOR_RED}; font-weight:700;'>✅통과</span>"
+                return f"<span style='color:{COLOR_BLUE}; font-weight:700;'>❌미달</span>"
+
             st.markdown(
-                f"<div style='font-size:14.5px; padding:8px 0; white-space:nowrap; overflow-x:auto;'>"
+                f"<div style='font-size:14.5px; padding:6px 0 10px 0; white-space:nowrap; overflow-x:auto;'>"
                 f"<b>🏆 5대 대가 성적표:</b> &nbsp;"
-                f"🚀 오닐 <b>{'✅통과' if pass_oneil else '❌미달'}</b> &nbsp;│&nbsp; "
-                f"💎 린치 <b>{'✅통과' if pass_lynch else '❌미달'}</b> &nbsp;│&nbsp; "
-                f"🏰 버핏 <b>{'✅통과' if pass_buffett else '❌미달'}</b> &nbsp;│&nbsp; "
-                f"⚡ 리버모어 <b>{'✅통과' if pass_livermore else '❌미달'}</b> &nbsp;│&nbsp; "
-                f"📊 와인스타인 <b>{'✅통과' if pass_weinstein else '❌미달'}</b>"
+                f"🚀 오닐 {badge_pass(pass_oneil)} &nbsp;│&nbsp; "
+                f"💎 린치 {badge_pass(pass_lynch)} &nbsp;│&nbsp; "
+                f"🏰 버핏 {badge_pass(pass_buffett)} &nbsp;│&nbsp; "
+                f"⚡ 리버모어 {badge_pass(pass_livermore)} &nbsp;│&nbsp; "
+                f"📊 와인스타인 {badge_pass(pass_weinstein)}"
                 f"</div>",
                 unsafe_allow_html=True
             )
@@ -821,8 +932,8 @@ elif regime_level == "warning":
 else:
     st.error(f"**🚦 시장 신호등: {regime_status}** — {regime_desc}")
 
-state_key = "pro5_df_kr" if is_korea else "pro5_df_us"
-time_key = "pro5_time_kr" if is_korea else "pro5_time_us"
+state_key = "pro6_df_kr" if is_korea else "pro6_df_us"
+time_key = "pro6_time_kr" if is_korea else "pro6_time_us"
 
 if scan_btn or state_key not in st.session_state:
     if is_korea:
@@ -876,7 +987,7 @@ df_active = st.session_state.get(state_key, pd.DataFrame())
 
 market_label = "🇰🇷 한국 시장 (KOSPI·KOSDAQ)" if is_korea else "🇺🇸 미국 시장 (S&P 500·NASDAQ·DOW)"
 vcp_cnt = int(df_active['VCP포착'].sum()) if (not df_active.empty and 'VCP포착' in df_active.columns) else 0
-st.markdown(f"**선택 시장:** {market_label} | **기준 일시:** {st.session_state.get(time_key, '-')} | **1차 상승추세 통과:** {len(df_active)}개 (🔥 VCP 변동성 축소 포착: **{vcp_cnt}개**)")
+st.markdown(f"**선택 시장:** {market_label} | **기준 일시:** {st.session_state.get(time_key, '-')} | **1차 상승추세 통과:** {len(df_active)}개 (🔥 VCP 변동성 축소 포착: <span style='color:{COLOR_RED};font-weight:bold;'>{vcp_cnt}개</span>)", unsafe_allow_html=True)
 
 tab_all, tab_oneil, tab_lynch, tab_buffett, tab_livermore, tab_weinstein = st.tabs([
     "🏆 4단계 통합 (오닐→린치→미너비니→리버모어)",

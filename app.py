@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 import requests
 import yfinance as yf
 from datetime import datetime, timedelta
@@ -9,7 +10,7 @@ from google.genai import types
 from concurrent.futures import ThreadPoolExecutor
 
 # 페이지 기본 설정
-st.set_page_config(page_title="Charles_투자대가 스크리닝", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Charles_투자대가 스크리닝 PRO", page_icon="📈", layout="wide")
 
 # API 키 로드
 try:
@@ -22,7 +23,7 @@ except Exception:
 # 상단 타이틀 및 시장 전환 스위치
 col_title, col_market = st.columns([3, 1.3])
 with col_title:
-    st.title("📈 Charles_투자대가 스크리닝")
+    st.title("📈 Charles_투자대가 스크리닝 PRO")
 with col_market:
     st.write("")
     market_mode = st.radio(
@@ -34,19 +35,14 @@ with col_market:
 
 is_korea = market_mode.startswith("🇰🇷")
 
-if is_korea:
-    st.caption("🇰🇷 코스피·코스닥 전 종목 대상 | 4단계 통합 파이프라인 및 5대 투자 대가(오닐·린치·버핏·리버모어·와인스타인) 실시간 분석")
-else:
-    st.caption("🇺🇸 미국 S&P 500 핵심 종목 대상 | 4단계 통합 파이프라인 및 5대 투자 대가(오닐·린치·버핏·리버모어·와인스타인) 실시간 분석")
-
-# 사이드바 필터 (선택한 시장에 맞춰 단위·기본값 자동 전환)
+# 사이드바 필터
 with st.sidebar:
     st.header("⚙️ 시장별 필터 설정")
     if is_korea:
         min_cap_kr = st.number_input("최소 시가총액 (억원)", value=1500, step=500)
         min_amt_kr = st.number_input("최소 거래대금 (억원)", value=30, step=10)
     else:
-        min_cap_us = st.number_input("최소 시가총액 (Billion $, 십억달러)", value=5.0, step=1.0)
+        min_cap_us = st.number_input("최소 시가총액 (Billion $, 십억달러)", value=10.0, step=2.0)
         min_amt_us = st.number_input("최소 거래대금 (Million $, 백만달러)", value=50.0, step=10.0)
 
     top_n = st.slider("탭별 추출 종목 수", 3, 10, 5)
@@ -57,19 +53,132 @@ with st.sidebar:
     )
     st.markdown("---")
     st.markdown("""
-    **📌 대가별 핵심 스크리닝 기준**
-    * **🏆 4단계 통합:** 오닐(고성장) → 린치(저PEG) → 미너비니(2단계 정배열) → 리버모어(6개월 피벗 돌파 & 거래량 150%↑)
-    * **🚀 윌리엄 오닐:** 이익 고성장 + 52주 신고가 근접 + 거래량 유입
-    * **💎 피터 린치:** 저PEG + 이익 성장 + 재무 건전성
-    * **🏰 워렌 버핏:** 고ROE + 높은 영업이익률 + 낮은 부채비율
-    * **⚡ 제시 리버모어:** 6개월 피벗 돌파(-2%↑) + 거래량 150%↑
-    * **📊 스탠 와인스타인:** 30주(150일)선 우상향 전환 및 돌파(2단계 상승 초입)
+    **📌 4대 퀀트 엔진 탑재 내역**
+    * **🚦 시장 신호등:** 지수 50·200일선 기반 장세 진단
+    * **💪 상대강도(RS):** 지수 대비 초과수익 백분위 (80↑ 주도주)
+    * **🔥 VCP 포착:** 돌파 직전 변동성 축소(매물 소화) 감지
+    * **🛡️ 손절가 산출:** 피벗 -7% / 20일선 기준 리스크 관리가
     """)
 
 # =====================================================================
-# [한국 주식] 데이터 수집 함수
+# 1. [시장 신호등] 지수 추세 분석 함수
 # =====================================================================
-def fetch_kr_stock_profile(row_dict, one_year_ago):
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_market_regime(is_kr):
+    try:
+        if is_kr:
+            df_idx = fdr.DataReader('KS11', (datetime.now() - timedelta(days=320)).strftime("%Y-%m-%d"))
+            idx_name = "KOSPI 지수"
+        else:
+            df_idx = yf.download("^GSPC", period="1y", progress=False)
+            if isinstance(df_idx.columns, pd.MultiIndex):
+                df_idx.columns = df_idx.columns.get_level_values(0)
+            idx_name = "S&P 500 지수"
+
+        close = df_idx['Close'].dropna()
+        curr = float(close.iloc[-1])
+        ma50 = float(close.rolling(50).mean().iloc[-1])
+        ma200 = float(close.rolling(200).mean().iloc[-1])
+        ret_3m = ((curr - float(close.iloc[-63])) / float(close.iloc[-63])) * 100
+        ret_6m = ((curr - float(close.iloc[-126])) / float(close.iloc[-126])) * 100
+        ret_12m = ((curr - float(close.iloc[0])) / float(close.iloc[0])) * 100
+
+        if curr > ma50 and ma50 > ma200:
+            status = "🟢 강세장 (적극 돌파매수 구간)"
+            desc = f"{idx_name}({curr:,.1f})가 50일선({ma50:,.1f})과 200일선({ma200:,.1f}) 위에서 정배열 상승 중입니다. 리버모어·오닐식 신고가 돌파 매매 승률이 가장 높은 장세입니다."
+            level = "success"
+        elif curr > ma200:
+            status = "🟡 혼조·조정장 (선별적 분할매수 구간)"
+            desc = f"{idx_name}({curr:,.1f})가 200일선({ma200:,.1f})은 지지 중이나 단기 50일선({ma50:,.1f}) 부근에서 매물 소화 중입니다. VCP(변동성 축소) 및 RS 85 이상 최상위 주도주만 압축 진입하세요."
+            level = "warning"
+        else:
+            status = "🔴 약세·하락장 (현금 비중 확대 및 방어 구간)"
+            desc = f"{idx_name}({curr:,.1f})가 장기 200일선({ma200:,.1f}) 아래에 위치합니다. 무리한 추격 돌파를 자제하고 손절가를 엄격히 준수하세요."
+            level = "error"
+
+        return status, desc, level, (ret_3m, ret_6m, ret_12m)
+    except Exception:
+        return "🟡 시장 데이터 확인 중", "지수 데이터를 불러오는 중입니다.", "info", (0.0, 0.0, 0.0)
+
+# =====================================================================
+# 2. 공통 기술적 지표(미너비니·리버모어·와인스타인·VCP·손절가·RS) 계산
+# =====================================================================
+def calc_technical_metrics(close, high, low, volume, idx_returns):
+    if len(close) < 200:
+        return None
+
+    curr_price = float(close.iloc[-1])
+    prev_price = float(close.iloc[-2])
+    high_6m = float(high.iloc[-121:-1].max())
+    high_52w = float(high.iloc[:-1].max())
+    low_52w = float(low.iloc[:-1].min())
+
+    diff_6m = ((curr_price - high_6m) / high_6m) * 100
+    diff_52w = ((curr_price - high_52w) / high_52w) * 100
+
+    avg_vol_20 = float(volume.iloc[-21:-1].mean())
+    vol_ratio = (float(volume.iloc[-1]) / avg_vol_20) * 100 if avg_vol_20 > 0 else 0
+
+    ma20 = float(close.rolling(20).mean().iloc[-1])
+    ma50 = float(close.rolling(50).mean().iloc[-1])
+    ma150 = float(close.rolling(150).mean().iloc[-1])
+    ma150_1m_ago = float(close.rolling(150).mean().iloc[-21])
+    ma200 = float(close.rolling(200).mean().iloc[-1])
+    ma200_1m_ago = float(close.rolling(200).mean().iloc[-21])
+
+    is_uptrend = (curr_price > ma50) and (ma50 >= ma150)
+
+    # 미너비니 2단계 상승추세
+    pass_minervini = (
+        (curr_price > ma150) and (curr_price > ma200) and
+        (ma150 > ma200) and (ma200 > ma200_1m_ago) and
+        (curr_price >= low_52w * 1.30) and (curr_price >= high_52w * 0.75)
+    )
+
+    # 스탠 와인스타인 2단계 진입
+    diff_ma150 = ((curr_price - ma150) / ma150) * 100
+    pass_weinstein = (
+        (0.0 <= diff_ma150 <= 12.0) and
+        (ma150 > ma150_1m_ago) and
+        (curr_price > prev_price) and
+        (vol_ratio >= 140)
+    )
+
+    # VCP (변동성 축소 패턴): 최근 10일 일평균 변동폭이 직전 30일 대비 75% 이하로 응축
+    daily_range_pct = ((high - low) / close) * 100
+    recent_10d_vol = float(daily_range_pct.iloc[-11:-1].mean())
+    prev_30d_vol = float(daily_range_pct.iloc[-41:-11].mean())
+    is_vcp = (prev_30d_vol > 0) and (recent_10d_vol <= prev_30d_vol * 0.75)
+
+    # 지수 대비 상대강도(RS) 원점수 (3개월 40% + 6개월 30% + 12개월 30% 가중 초과수익)
+    r3 = ((curr_price - float(close.iloc[-63])) / float(close.iloc[-63])) * 100 - idx_returns[0]
+    r6 = ((curr_price - float(close.iloc[-126])) / float(close.iloc[-126])) * 100 - idx_returns[1]
+    r12 = ((curr_price - float(close.iloc[0])) / float(close.iloc[0])) * 100 - idx_returns[2]
+    rs_raw = (r3 * 0.4) + (r6 * 0.3) + (r12 * 0.3)
+
+    # 손절가 자동 산출 (미너비니 -7% 손절선과 20일선 중 높은 가격을 손절 하한선으로 제시)
+    stop_7pct = curr_price * 0.93
+    stop_loss = max(stop_7pct, ma20) if ma20 < curr_price else stop_7pct
+    stop_pct = ((stop_loss - curr_price) / curr_price) * 100
+
+    return {
+        'curr_price': curr_price,
+        'diff_6m': round(diff_6m, 1),
+        'diff_52w': round(diff_52w, 1),
+        'vol_ratio': int(vol_ratio),
+        'is_uptrend': is_uptrend,
+        'pass_minervini': pass_minervini,
+        'pass_weinstein': pass_weinstein,
+        'is_vcp': is_vcp,
+        'rs_raw': rs_raw,
+        'stop_loss': stop_loss,
+        'stop_pct': round(stop_pct, 1)
+    }
+
+# =====================================================================
+# 3. [한국 주식] 데이터 수집 함수
+# =====================================================================
+def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
     ticker = str(row_dict['Code']).zfill(6)
     name = row_dict['Name']
     marcap_uk = int(row_dict['Marcap'] // 100_000_000)
@@ -77,54 +186,15 @@ def fetch_kr_stock_profile(row_dict, one_year_ago):
 
     try:
         ohlcv = fdr.DataReader(ticker, one_year_ago)
-        if len(ohlcv) < 200:
+        tech = calc_technical_metrics(ohlcv['Close'], ohlcv['High'], ohlcv['Low'], ohlcv['Volume'], idx_returns)
+        if not tech:
             return None
-
-        close = ohlcv['Close']
-        high = ohlcv['High']
-        low = ohlcv['Low']
-        volume = ohlcv['Volume']
-
-        curr_price = int(close.iloc[-1])
-        prev_price = int(close.iloc[-2])
-        high_6m = high.iloc[-121:-1].max()
-        high_52w = high.iloc[:-1].max()
-        low_52w = low.iloc[:-1].min()
-
-        diff_6m = ((curr_price - high_6m) / high_6m) * 100
-        diff_52w = ((curr_price - high_52w) / high_52w) * 100
-
-        avg_vol_20 = volume.iloc[-21:-1].mean()
-        vol_ratio = (volume.iloc[-1] / avg_vol_20) * 100 if avg_vol_20 > 0 else 0
-
-        ma50 = close.rolling(50).mean().iloc[-1]
-        ma150 = close.rolling(150).mean().iloc[-1]
-        ma150_1m_ago = close.rolling(150).mean().iloc[-21]
-        ma200 = close.rolling(200).mean().iloc[-1]
-        ma200_1m_ago = close.rolling(200).mean().iloc[-21]
-
-        is_uptrend = (curr_price > ma50) and (ma50 >= ma150)
-        pass_minervini = (
-            (curr_price > ma150) and (curr_price > ma200) and
-            (ma150 > ma200) and (ma200 > ma200_1m_ago) and
-            (curr_price >= low_52w * 1.30) and (curr_price >= high_52w * 0.75)
-        )
-        diff_ma150 = ((curr_price - ma150) / ma150) * 100
-        pass_weinstein = (
-            (0.0 <= diff_ma150 <= 12.0) and
-            (ma150 > ma150_1m_ago) and
-            (curr_price > prev_price) and
-            (vol_ratio >= 150)
-        )
 
         headers = {'User-Agent': 'Mozilla/5.0'}
         sector = "일반"
         try:
             basic_res = requests.get(f"https://m.stock.naver.com/api/stock/{ticker}/basic", headers=headers, timeout=3).json()
-            if basic_res.get('industryCodeName'):
-                sector = basic_res['industryCodeName']
-            elif basic_res.get('stockExchangeType', {}).get('name'):
-                sector = basic_res['stockExchangeType']['name']
+            sector = basic_res.get('industryCodeName') or basic_res.get('stockExchangeType', {}).get('name') or "일반"
         except Exception:
             pass
 
@@ -159,6 +229,8 @@ def fetch_kr_stock_profile(row_dict, one_year_ago):
         pbr = pbr_vals[-1] if (pbr_vals and pbr_vals[-1] > 0) else 99.0
         peg = (per / growth_rate) if (per > 0 and growth_rate > 0) else 99.0
 
+        curr_p = int(tech['curr_price'])
+        stop_p = int(tech['stop_loss'])
         marcap_str = f"{marcap_uk / 10000:.1f}조원" if marcap_uk >= 10000 else f"{marcap_uk:,}억원"
 
         return {
@@ -168,15 +240,18 @@ def fetch_kr_stock_profile(row_dict, one_year_ago):
             '업종': sector,
             '시가총액_정렬': marcap_uk,
             '시가총액_표시': marcap_str,
-            '종가_표시': f"{curr_price:,}원",
-            '6개월최고가대비': round(diff_6m, 1),
-            '52주최고가대비': round(diff_52w, 1),
+            '종가_표시': f"{curr_p:,}원",
+            '손절가_표시': f"{stop_p:,}원<br><span style='font-size:11px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
+            '6개월최고가대비': tech['diff_6m'],
+            '52주최고가대비': tech['diff_52w'],
             '거래대금_정렬': amount_uk,
             '거래대금_표시': f"{amount_uk:,}억원",
-            '거래량비율': int(vol_ratio),
-            '정배열': is_uptrend,
-            '미너비니통과': pass_minervini,
-            '와인스타인통과': pass_weinstein,
+            '거래량비율': tech['vol_ratio'],
+            '정배열': tech['is_uptrend'],
+            '미너비니통과': tech['pass_minervini'],
+            '와인스타인통과': tech['pass_weinstein'],
+            'VCP포착': tech['is_vcp'],
+            'RS_RAW': tech['rs_raw'],
             '이익성장률': round(growth_rate, 1),
             '영업이익률': round(opm, 1),
             'ROE': round(roe, 1),
@@ -212,133 +287,132 @@ def fetch_kr_news_and_supply(ticker):
     return (" / ".join(news_titles[:4]) if news_titles else "최근 특이 뉴스 없음"), supply_info
 
 # =====================================================================
-# [미국 주식] 데이터 수집 함수
+# 4. [미국 주식] 일괄 다운로드 및 초고속 분석 함수 (차단 원천 해결)
 # =====================================================================
-@st.cache_data(ttl=86400)
-def get_us_universe():
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_us_sp500_meta():
     sp500 = fdr.StockListing('S&P500')
-    symbols = sp500['Symbol'].str.replace('.', '-', regex=False).tolist()
-    sector_map = dict(zip(sp500['Symbol'].str.replace('.', '-', regex=False), sp500['Sector']))
-    name_map = dict(zip(sp500['Symbol'].str.replace('.', '-', regex=False), sp500['Name']))
-    return list(set(symbols)), sector_map, name_map
+    sp500['CleanSymbol'] = sp500['Symbol'].str.replace('.', '-', regex=False)
+    return sp500[['CleanSymbol', 'Name', 'Sector']].drop_duplicates('CleanSymbol')
 
-def fetch_us_stock_profile(ticker, sector_map, name_map):
-    try:
-        stock = yf.Ticker(ticker)
-        hist = stock.history(period="1y")
-        if len(hist) < 200:
+def scan_us_market_bulk(min_cap_b, min_amt_m, idx_returns):
+    meta_df = get_us_sp500_meta()
+    tickers = meta_df['CleanSymbol'].tolist()
+    name_map = dict(zip(meta_df['CleanSymbol'], meta_df['Name']))
+    sector_map = dict(zip(meta_df['CleanSymbol'], meta_df['Sector']))
+
+    # 1) S&P 500 전 종목 1년치 차트를 한 번의 요청으로 일괄 다운로드 (야후 차단 방지 & 5초 완료)
+    bulk_data = yf.download(tickers, period="1y", group_by="ticker", threads=True, progress=False)
+
+    chart_candidates = []
+    for t in tickers:
+        try:
+            if t not in bulk_data.columns.get_level_values(0):
+                continue
+            df_t = bulk_data[t].dropna()
+            if len(df_t) < 200:
+                continue
+
+            curr_price = float(df_t['Close'].iloc[-1])
+            curr_vol = float(df_t['Volume'].iloc[-1])
+            amount_m = (curr_price * curr_vol) / 1_000_000
+
+            if amount_m < min_amt_m:
+                continue
+
+            tech = calc_technical_metrics(df_t['Close'], df_t['High'], df_t['Low'], df_t['Volume'], idx_returns)
+            if not tech:
+                continue
+
+            # 차트 조건(정배열 또는 와인스타인 돌파) 통과 종목만 재무 조회 대상으로 압축
+            if tech['is_uptrend'] or tech['pass_weinstein']:
+                chart_candidates.append((t, amount_m, tech))
+        except Exception:
+            continue
+
+    # 2) 압축된 우량 후보군만 재무 데이터 조회 (소수 종목이므로 차단 없음)
+    def fetch_us_fund(item):
+        t, amount_m, tech = item
+        try:
+            info = yf.Ticker(t).info
+            marcap_b = (info.get('marketCap', 0) or 0) / 1_000_000_000
+            if marcap_b < min_cap_b:
+                return None
+
+            earnings_growth = (info.get('earningsGrowth') or info.get('revenueGrowth') or 0) * 100
+            opm = (info.get('operatingMargins') or 0) * 100
+            roe = (info.get('returnOnEquity') or 0) * 100
+            debt = info.get('debtToEquity') or 999.0
+            per = info.get('trailingPE') or info.get('forwardPE') or 0.0
+            pbr = info.get('priceToBook') or 99.0
+            peg = info.get('pegRatio') or ((per / earnings_growth) if (per > 0 and earnings_growth > 0) else 99.0)
+
+            return {
+                '시장': 'US',
+                '종목코드': t,
+                '종목명': name_map.get(t, info.get('shortName', t)),
+                '업종': sector_map.get(t, info.get('sector', 'US Equity')),
+                '시가총액_정렬': round(marcap_b, 1),
+                '시가총액_표시': f"${marcap_b:.1f}B",
+                '종가_표시': f"${tech['curr_price']:,.2f}",
+                '손절가_표시': f"${tech['stop_loss']:,.2f}<br><span style='font-size:11px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
+                '6개월최고가대비': tech['diff_6m'],
+                '52주최고가대비': tech['diff_52w'],
+                '거래대금_정렬': round(amount_m, 1),
+                '거래대금_표시': f"${amount_m:,.0f}M",
+                '거래량비율': tech['vol_ratio'],
+                '정배열': tech['is_uptrend'],
+                '미너비니통과': tech['pass_minervini'],
+                '와인스타인통과': tech['pass_weinstein'],
+                'VCP포착': tech['is_vcp'],
+                'RS_RAW': tech['rs_raw'],
+                '이익성장률': round(earnings_growth, 1),
+                '영업이익률': round(opm, 1),
+                'ROE': round(roe, 1),
+                '부채비율': round(debt, 1),
+                'PER': round(per, 1),
+                'PBR': round(pbr, 2),
+                'PEG': round(peg, 2)
+            }
+        except Exception:
             return None
 
-        close = hist['Close']
-        high = hist['High']
-        low = hist['Low']
-        volume = hist['Volume']
-
-        curr_price = float(close.iloc[-1])
-        prev_price = float(close.iloc[-2])
-        avg_vol_20 = float(volume.iloc[-21:-1].mean())
-        curr_vol = float(volume.iloc[-1])
-        vol_ratio = (curr_vol / avg_vol_20) * 100 if avg_vol_20 > 0 else 0
-        amount_m = (curr_price * curr_vol) / 1_000_000
-
-        high_6m = float(high.iloc[-121:-1].max())
-        high_52w = float(high.iloc[:-1].max())
-        low_52w = float(low.iloc[:-1].min())
-
-        diff_6m = ((curr_price - high_6m) / high_6m) * 100
-        diff_52w = ((curr_price - high_52w) / high_52w) * 100
-
-        ma50 = close.rolling(50).mean().iloc[-1]
-        ma150 = close.rolling(150).mean().iloc[-1]
-        ma150_1m_ago = close.rolling(150).mean().iloc[-21]
-        ma200 = close.rolling(200).mean().iloc[-1]
-        ma200_1m_ago = close.rolling(200).mean().iloc[-21]
-
-        is_uptrend = (curr_price > ma50) and (ma50 >= ma150)
-        pass_minervini = (
-            (curr_price > ma150) and (curr_price > ma200) and
-            (ma150 > ma200) and (ma200 > ma200_1m_ago) and
-            (curr_price >= low_52w * 1.30) and (curr_price >= high_52w * 0.75)
-        )
-        diff_ma150 = ((curr_price - ma150) / ma150) * 100
-        pass_weinstein = (
-            (0.0 <= diff_ma150 <= 12.0) and
-            (ma150 > ma150_1m_ago) and
-            (curr_price > prev_price) and
-            (vol_ratio >= 150)
-        )
-
-        # 상승 추세 또는 와인스타인 돌파 종목만 재무 상세 조회 (속도 최적화)
-        if not (is_uptrend or pass_weinstein):
-            return None
-
-        info = stock.info
-        marcap_b = (info.get('marketCap', 0) or 0) / 1_000_000_000
-        if marcap_b == 0:
-            return None
-
-        earnings_growth = (info.get('earningsGrowth') or info.get('revenueGrowth') or 0) * 100
-        opm = (info.get('operatingMargins') or 0) * 100
-        roe = (info.get('returnOnEquity') or 0) * 100
-        debt = info.get('debtToEquity') or 999.0
-        per = info.get('trailingPE') or info.get('forwardPE') or 0.0
-        pbr = info.get('priceToBook') or 99.0
-        peg = info.get('pegRatio') or ((per / earnings_growth) if (per > 0 and earnings_growth > 0) else 99.0)
-
-        return {
-            '시장': 'US',
-            '종목코드': ticker,
-            '종목명': name_map.get(ticker, info.get('shortName', ticker)),
-            '업종': sector_map.get(ticker, info.get('sector', 'US Equity')),
-            '시가총액_정렬': round(marcap_b, 1),
-            '시가총액_표시': f"${marcap_b:.1f}B",
-            '종가_표시': f"${curr_price:,.2f}",
-            '6개월최고가대비': round(diff_6m, 1),
-            '52주최고가대비': round(diff_52w, 1),
-            '거래대금_정렬': round(amount_m, 1),
-            '거래대금_표시': f"${amount_m:,.0f}M",
-            '거래량비율': int(vol_ratio),
-            '정배열': is_uptrend,
-            '미너비니통과': pass_minervini,
-            '와인스타인통과': pass_weinstein,
-            '이익성장률': round(earnings_growth, 1),
-            '영업이익률': round(opm, 1),
-            'ROE': round(roe, 1),
-            '부채비율': round(debt, 1),
-            'PER': round(per, 1),
-            'PBR': round(pbr, 2),
-            'PEG': round(peg, 2)
-        }
-    except Exception:
-        return None
+    profiles = []
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        for res in executor.map(fetch_us_fund, chart_candidates):
+            if res:
+                profiles.append(res)
+    return profiles
 
 # =====================================================================
-# [공통] Gemini AI 실시간 팩트 분석 코멘트 생성
+# 5. [공통] Gemini AI 팩트 코멘트 생성
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
-def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str, price_str, diff_6m, diff_52w, amt_str, vol_ratio, growth_rate, opm, roe, debt, per, pbr, peg):
+def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str, price_str, diff_6m, amt_str, vol_ratio, rs_score, is_vcp, growth_rate, opm, roe, per, peg):
     if market == 'KR':
         news_summary, supply_info = fetch_kr_news_and_supply(ticker)
         extra_context = f"- 수급 동향: {supply_info}\n- 네이버 금융 최신 뉴스: {news_summary}"
     else:
-        extra_context = "- 시장: 미국 증시 (S&P 500 구성종목, 최근 분기 어닝 및 월가 가이던스 기준)"
+        extra_context = "- 시장: 미국 S&P 500 우량주 (최근 분기 어닝 서프라이즈 및 월가 가이던스 기준)"
+
+    vcp_str = "VCP 변동성 축소 포착(매물 소화 완료)" if is_vcp else "일반 추세"
 
     prompt = f"""
-    당신은 여의도와 월스트리트를 커버하는 수석 퀀트·기업분석 애널리스트입니다.
-    '{mode_name}' 관점에서 아래 종목의 **실제 재무 수치, 수급, 최신 뉴스 및 Google 검색 팩트**를 종합하여 한국어로 핵심 분석을 작성하세요.
+    당신은 여의도와 월스트리트를 커버하는 수석 퀀트 애널리스트입니다.
+    '{mode_name}' 관점에서 아래 종목의 **실제 재무·수급·최신 뉴스 팩트**를 종합해 핵심 분석을 작성하세요.
 
-    [기업 및 시세·재무 팩트]
-    - 종목: {name} ({ticker}) / 업종: {sector} / 시가총액: {marcap_str}
-    - 현재가: {price_str} / 거래대금: {amt_str} (20일 평균 대비 거래량 {vol_ratio}%)
-    - 고점 대비: 6개월 최고가 대비 {diff_6m}%, 52주 최고가 대비 {diff_52w}%
-    - 실적/밸류: 이익성장률 {growth_rate}%, 영업이익률 {opm}%, ROE {roe}%, 부채비율 {debt}%, PER {per}배, PBR {pbr}배, PEG {peg}
+    [종목 팩트]
+    - 종목: {name} ({ticker}) / 업종: {sector} / 시총: {marcap_str}
+    - 현재가: {price_str} / 거래대금: {amt_str} (거래량 {vol_ratio}%)
+    - 차트 강도: 6개월 고점 대비 {diff_6m}% / 상대강도 RS {rs_score}점 / 패턴: {vcp_str}
+    - 실적/밸류: 이익성장 {growth_rate}%, 영업이익률 {opm}%, ROE {roe}%, PER {per}배, PEG {peg}
     {extra_context}
 
-    [엄격한 작성 규칙]
-    1. 추상적인 일반론은 절대 쓰지 말고, 구체적 수치(성장률·PER·ROE·수급 등)와 실제 촉매제(수주, 어닝 서프라이즈, 가이던스, 업황, 지배구조/밸류 리스크 등)를 근거로 적으세요.
+    [작성 규칙]
+    1. 뻔한 일반론을 배제하고 구체적 수치와 실제 뉴스/실적 촉매제를 근거로 적으세요.
     2. 반드시 아래 2줄 형식으로만 한국어로 출력하세요:
-       • 핵심 포인트: (주가 강세·돌파의 실질적 촉매제와 실적/수급 강점 1문장)
-       • 확인할 점: (재무·밸류·업황상 주의해야 할 구체적 리스크 1문장)
+       • 핵심 포인트: (실적·수급·RS·VCP 강점과 실질적 상승 촉매 1문장)
+       • 확인할 점: (밸류에이션·업황·수급상 주의할 리스크 1문장)
     """
     try:
         res = client.models.generate_content(
@@ -353,12 +427,12 @@ def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str
         return "<br>".join(lines[:2])
     except Exception:
         return (
-            f"• 핵심 포인트: 이익성장률 {growth_rate}%·ROE {roe}% 기반 거래량 {vol_ratio}% 동반 상승<br>"
-            f"• 확인할 점: PER {per}배(PBR {pbr}배) 밸류에이션 수준 및 실적 모멘텀 지속 여부 점검 필요"
+            f"• 핵심 포인트: RS {rs_score}점·이익성장 {growth_rate}% 기반 거래량 {vol_ratio}% 동반 돌파<br>"
+            f"• 확인할 점: PER {per}배(PEG {peg}) 밸류에이션 부담 및 단기 차익실현 매물 소화 여부 확인"
         )
 
 # =====================================================================
-# [공통] 테이블 렌더링 함수 (모든 항목 헤더/셀 가운데 정렬)
+# 6. [공통] 테이블 렌더링 (모든 헤더/데이터 셀 완벽 가운데 정렬 + 손절가 포함)
 # =====================================================================
 def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, status_tag=False):
     st.subheader(f"{title_text} ({len(df_sub)}개)")
@@ -368,7 +442,10 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
         st.info("현재 시장 기준 해당 조건을 모두 충족한 종목이 없습니다.")
         return
 
-    df_top = df_sub.sort_values(by=sort_col, ascending=False).head(top_n).reset_index(drop=True)
+    # VCP 포착 및 RS 점수가 높은 주도주 우선 정렬
+    df_sub = df_sub.copy()
+    df_sub['우선순위점수'] = df_sub['RS_SCORE'] + (df_sub['VCP포착'].astype(int) * 15)
+    df_top = df_sub.sort_values(by=['우선순위점수', sort_col], ascending=[False, False]).head(top_n).reset_index(drop=True)
 
     table_rows = []
     with st.spinner("🤖 실시간 뉴스·수급 데이터 수집 및 AI 정밀 분석 중..."):
@@ -377,27 +454,34 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
                 row['시장'], title_text,
                 row['종목코드'], row['종목명'], row['업종'],
                 row['시가총액_표시'], row['종가_표시'],
-                row['6개월최고가대비'], row['52주최고가대비'],
-                row['거래대금_표시'], row['거래량비율'],
+                row['6개월최고가대비'], row['거래대금_표시'], row['거래량비율'],
+                row['RS_SCORE'], row['VCP포착'],
                 row['이익성장률'], row['영업이익률'], row['ROE'],
-                row['부채비율'], row['PER'], row['PBR'], row['PEG']
+                row['PER'], row['PEG']
             )
             diff_val = row[high_col_name]
             diff_str = f"+{diff_val}%" if diff_val > 0 else f"{diff_val}%"
 
+            # 뱃지 조합 (RS 점수 + VCP 여부)
+            badges = [f"💪RS {row['RS_SCORE']}"]
+            if row['VCP포착']:
+                badges.append("🔥VCP")
+            badge_html = f"<span style='font-size:11px; color:#00b4d8;'>{' · '.join(badges)}</span>"
+
             if row['시장'] == 'US':
-                name_display = f"{row['종목코드']} ({row['종목명']})<br><span style='font-size:12px; color:#888;'>{row['업종']}</span>"
+                name_display = f"{row['종목코드']} ({row['종목명']})<br><span style='font-size:11px; color:#888;'>{row['업종']}</span><br>{badge_html}"
             else:
-                name_display = f"{row['종목명']}<br><span style='font-size:12px; color:#888;'>({row['업종']})</span>"
+                name_display = f"{row['종목명']}<br><span style='font-size:11px; color:#888;'>({row['업종']})</span><br>{badge_html}"
 
             if status_tag and '통과상태' in row:
-                name_display = f"<span style='font-size:12px; color:#ff4b4b;'>{row['통과상태']}</span><br>{name_display}"
+                name_display = f"<span style='font-size:11px; color:#ff4b4b; font-weight:bold;'>{row['통과상태']}</span><br>{name_display}"
 
             table_rows.append({
                 "순위": idx + 1,
                 "종목명 (업종)": name_display,
                 "시가총액": row['시가총액_표시'],
                 "종가": row['종가_표시'],
+                "권장 손절가": row['손절가_표시'],
                 "이전 최고가 대비": diff_str,
                 "거래대금": row['거래대금_표시'],
                 "핵심 포인트 및 유의사항": comment_html
@@ -405,21 +489,22 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
 
     html_parts = [
         '<style>',
-        'table.charles-grid { width: 100%; border-collapse: collapse; font-size: 14px; margin: 12px 0 24px 0; }',
-        'table.charles-grid thead tr th { background-color: rgba(128,128,128,0.18) !important; padding: 12px 8px !important; border-bottom: 2px solid rgba(128,128,128,0.35) !important; font-weight: 700 !important; text-align: center !important; vertical-align: middle !important; white-space: nowrap; }',
-        'table.charles-grid tbody tr td { padding: 12px 10px !important; border-bottom: 1px solid rgba(128,128,128,0.2) !important; vertical-align: middle !important; line-height: 1.5; }',
-        'table.charles-grid tbody tr td.c-center { text-align: center !important; white-space: nowrap; }',
-        'table.charles-grid tbody tr td.c-left { text-align: left !important; }',
-        'table.charles-grid tbody tr:hover { background-color: rgba(128,128,128,0.08); }',
+        'table.charles-pro { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 10px 0 22px 0; }',
+        'table.charles-pro thead tr th { background-color: rgba(128,128,128,0.18) !important; padding: 11px 6px !important; border-bottom: 2px solid rgba(128,128,128,0.35) !important; font-weight: 700 !important; text-align: center !important; vertical-align: middle !important; white-space: nowrap; }',
+        'table.charles-pro tbody tr td { padding: 11px 8px !important; border-bottom: 1px solid rgba(128,128,128,0.2) !important; vertical-align: middle !important; line-height: 1.45; }',
+        'table.charles-pro tbody tr td.c-center { text-align: center !important; white-space: nowrap; }',
+        'table.charles-pro tbody tr td.c-left { text-align: left !important; }',
+        'table.charles-pro tbody tr:hover { background-color: rgba(128,128,128,0.08); }',
         '</style>',
-        '<table class="charles-grid"><thead><tr>',
-        '<th style="width:60px;">순위</th>',
-        '<th style="width:190px;">종목명 (업종)</th>',
-        '<th style="width:100px;">시가총액</th>',
-        '<th style="width:100px;">종가</th>',
-        '<th style="width:115px;">이전 최고가 대비</th>',
-        '<th style="width:105px;">거래대금</th>',
-        '<th>핵심 포인트 및 유의사항 (실시간 뉴스 · 수급 · 재무 팩트)</th>',
+        '<table class="charles-pro"><thead><tr>',
+        '<th style="width:50px;">순위</th>',
+        '<th style="width:185px;">종목명 (업종)</th>',
+        '<th style="width:95px;">시가총액</th>',
+        '<th style="width:95px;">종가</th>',
+        '<th style="width:95px;">권장 손절가</th>',
+        '<th style="width:105px;">이전 최고가 대비</th>',
+        '<th style="width:95px;">거래대금</th>',
+        '<th>핵심 포인트 및 유의사항 (실시간 뉴스 · 수급 · 퀀트 팩트)</th>',
         '</tr></thead><tbody>'
     ]
 
@@ -430,6 +515,7 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
             f'<td class="c-center"><b>{r["종목명 (업종)"]}</b></td>'
             f'<td class="c-center">{r["시가총액"]}</td>'
             f'<td class="c-center">{r["종가"]}</td>'
+            f'<td class="c-center">{r["권장 손절가"]}</td>'
             f'<td class="c-center"><b>{r["이전 최고가 대비"]}</b></td>'
             f'<td class="c-center">{r["거래대금"]}</td>'
             f'<td class="c-left">{r["핵심 포인트 및 유의사항"]}</td>'
@@ -440,15 +526,23 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
     st.markdown("".join(html_parts), unsafe_allow_html=True)
 
 # =====================================================================
-# 메인 스캔 실행 및 상태 관리 (한국 / 미국 각각 별도 메모리 저장)
+# 7. 메인 실행부 (시장 신호등 + 데이터 스캔 + 탭 출력)
 # =====================================================================
-state_key = "df_kr" if is_korea else "df_us"
-time_key = "time_kr" if is_korea else "time_us"
+regime_status, regime_desc, regime_level, idx_returns = get_market_regime(is_korea)
+
+if regime_level == "success":
+    st.success(f"**🚦 시장 신호등: {regime_status}** — {regime_desc}")
+elif regime_level == "warning":
+    st.warning(f"**🚦 시장 신호등: {regime_status}** — {regime_desc}")
+else:
+    st.error(f"**🚦 시장 신호등: {regime_status}** — {regime_desc}")
+
+state_key = "pro_df_kr" if is_korea else "pro_df_us"
+time_key = "pro_time_kr" if is_korea else "pro_time_us"
 
 if scan_btn or state_key not in st.session_state:
     if is_korea:
-        with st.status("🇰🇷 한국 주식(코스피·코스닥) 전 종목 데이터 수집 및 분석 중...", expanded=True) as status:
-            st.write("1️⃣ 전 종목 시세 및 거래대금 로드 중...")
+        with st.status("🇰🇷 한국 주식(코스피·코스닥) 전 종목 스캔 및 RS·VCP 계산 중...", expanded=True) as status:
             df_all = pd.concat([fdr.StockListing('KOSPI'), fdr.StockListing('KOSDAQ')], ignore_index=True)
             df_all['Marcap'] = pd.to_numeric(df_all['Marcap'], errors='coerce')
             df_all['Amount'] = pd.to_numeric(df_all['Amount'], errors='coerce')
@@ -457,43 +551,43 @@ if scan_btn or state_key not in st.session_state:
                 (df_all['Marcap'] >= min_cap_kr * 100_000_000) &
                 (df_all['Amount'] >= min_amt_kr * 100_000_000)
             ]
-            st.write(f"2️⃣ 유동성 통과 {len(df_pool)}개 종목 차트·재무·업종 동시 수집 중 (약 30~40초 소요)...")
+            st.write(f"유동성 통과 {len(df_pool)}개 종목 차트·재무·수급·RS·VCP 정밀 계산 중 (약 35초 소요)...")
 
             one_year_ago = (datetime.now() - timedelta(days=370)).strftime("%Y-%m-%d")
             records = df_pool.to_dict('records')
             profiles = []
             with ThreadPoolExecutor(max_workers=12) as executor:
-                futures = [executor.submit(fetch_kr_stock_profile, r, one_year_ago) for r in records]
+                futures = [executor.submit(fetch_kr_stock_profile, r, one_year_ago, idx_returns) for r in records]
                 for f in futures:
                     res = f.result()
                     if res:
                         profiles.append(res)
 
-            st.session_state[state_key] = pd.DataFrame(profiles)
+            df_res = pd.DataFrame(profiles)
+            if not df_res.empty:
+                df_res['RS_SCORE'] = (df_res['RS_RAW'].rank(pct=True) * 99).astype(int)
+            st.session_state[state_key] = df_res
             st.session_state[time_key] = datetime.now().strftime("%Y-%m-%d %H:%M")
-            status.update(label="✅ 한국 주식 투자대가 스크리닝 완료!", state="complete", expanded=False)
+            status.update(label="✅ 한국 시장 PRO 스캔 완료!", state="complete", expanded=False)
     else:
-        with st.status("🇺🇸 미국 주식(S&P 500) 전 종목 차트·펀더멘털 분석 중...", expanded=True) as status:
-            tickers, sector_map, name_map = get_us_universe()
-            st.write(f"1️⃣ S&P 500 {len(tickers)}개 핵심 종목 차트 및 실적 데이터 수집 중 (약 30~40초 소요)...")
-
-            profiles = []
-            with ThreadPoolExecutor(max_workers=15) as executor:
-                futures = [executor.submit(fetch_us_stock_profile, t, sector_map, name_map) for t in tickers]
-                for f in futures:
-                    res = f.result()
-                    if res and res['시가총액_정렬'] >= min_cap_us and res['거래대금_정렬'] >= min_amt_us:
-                        profiles.append(res)
-
-            st.session_state[state_key] = pd.DataFrame(profiles)
+        with st.status("🇺🇸 미국 주식(S&P 500) 일괄 다운로드 및 RS·VCP 계산 중...", expanded=True) as status:
+            st.write("S&P 500 500개 전 종목 일봉 차트 일괄 수집 및 펀더멘털 필터링 중 (약 15~25초 소요)...")
+            profiles = scan_us_market_bulk(min_cap_us, min_amt_us, idx_returns)
+            df_res = pd.DataFrame(profiles)
+            if not df_res.empty:
+                df_res['RS_SCORE'] = (df_res['RS_RAW'].rank(pct=True) * 99).astype(int)
+            st.session_state[state_key] = df_res
             st.session_state[time_key] = datetime.now().strftime("%Y-%m-%d %H:%M")
-            status.update(label="✅ 미국 주식 투자대가 스크리닝 완료!", state="complete", expanded=False)
+            status.update(label="✅ 미국 시장 PRO 스캔 완료!", state="complete", expanded=False)
 
 df_active = st.session_state.get(state_key, pd.DataFrame())
 
-if not df_active.empty:
+if df_active.empty:
+    st.warning("데이터를 불러오지 못했거나 필터 조건을 통과한 종목이 없습니다. 사이드바의 최소 시가총액·거래대금 기준을 낮춘 뒤 다시 스캔 버튼을 눌러주세요.")
+else:
     market_label = "🇰🇷 한국 시장" if is_korea else "🇺🇸 미국 시장"
-    st.markdown(f"**선택 시장:** {market_label} | **기준 일시:** {st.session_state.get(time_key)} | **분석 대상(1차 필터 통과):** {len(df_active)}개 종목")
+    vcp_cnt = int(df_active['VCP포착'].sum())
+    st.markdown(f"**선택 시장:** {market_label} | **기준 일시:** {st.session_state.get(time_key)} | **1차 통과:** {len(df_active)}개 (🔥 VCP 변동성 축소 포착: **{vcp_cnt}개**)")
 
     tab_all, tab_oneil, tab_lynch, tab_buffett, tab_livermore, tab_weinstein = st.tabs([
         "🏆 4단계 통합 (오닐→린치→미너비니→리버모어)",
@@ -504,23 +598,21 @@ if not df_active.empty:
         "📊 스탠 와인스타인 (차티스트)"
     ])
 
-    # 시장별 기준치 미세 조정 (미국 우량주는 성장률 20%, PEG 1.5 기준 적용)
-    growth_cut = 25.0 if is_korea else 20.0
-    peg_cut_all = 1.2 if is_korea else 1.5
-    peg_cut_lynch = 1.0 if is_korea else 1.2
-    debt_cut_lynch = 100.0 if is_korea else 120.0
+    growth_cut = 25.0 if is_korea else 15.0
+    peg_cut_all = 1.2 if is_korea else 1.8
+    peg_cut_lynch = 1.0 if is_korea else 1.5
+    debt_cut_lynch = 100.0 if is_korea else 150.0
     roe_cut_buffett = 12.0 if is_korea else 15.0
     opm_cut_buffett = 10.0 if is_korea else 12.0
-    debt_cut_buffett = 80.0 if is_korea else 100.0
+    debt_cut_buffett = 80.0 if is_korea else 120.0
 
-    # [탭 1] 4단계 통합
     with tab_all:
         cond_123 = (
             (df_active['이익성장률'] >= growth_cut) &
             (df_active['PEG'] > 0) & (df_active['PEG'] <= peg_cut_all) &
             (df_active['미너비니통과'] == True)
         )
-        cond_4 = (df_active['6개월최고가대비'] >= -3.0) & (df_active['거래량비율'] >= 150)
+        cond_4 = (df_active['6개월최고가대비'] >= -3.0) & (df_active['거래량비율'] >= 140)
 
         df_4pass = df_active[cond_123 & cond_4].copy()
         df_4pass['통과상태'] = "★[4단계올패스]"
@@ -530,31 +622,29 @@ if not df_active.empty:
 
         render_unified_table(
             "🏆 4단계 올패스 (즉시 매수 타점 포착)",
-            f"1.오닐(성장 +{growth_cut}%↑) → 2.린치(PEG ≤ {peg_cut_all}) → 3.미너비니(2단계 상승추세) → 4.리버모어(6개월 피벗 돌파 & 거래량 150%↑) 모두 통과",
+            "오닐(고성장) → 린치(저PEG) → 미너비니(2단계 상승추세) → 리버모어(6개월 피벗 돌파 & 거래량 급증) 모두 통과 (RS·VCP 우선 정렬)",
             df_4pass, "거래대금_정렬", "6개월최고가대비", status_tag=True
         )
         st.markdown("---")
         render_unified_table(
             "⏳ 1~3단계 통과 · 리버모어 돌파 대기 관심주",
-            "오닐·린치·미너비니 기준은 이미 충족했으며 6개월 최고가(피벗) 돌파만 앞둔 후보군",
+            "오닐·린치·미너비니 기준을 이미 충족했으며 피벗 돌파만 앞둔 후보군 (🔥VCP 포착 종목 우선 주목)",
             df_3pass, "거래대금_정렬", "6개월최고가대비", status_tag=True
         )
 
-    # [탭 2] 윌리엄 오닐
     with tab_oneil:
         df_oneil = df_active[
             (df_active['이익성장률'] >= growth_cut) &
             (df_active['정배열'] == True) &
             (df_active['52주최고가대비'] >= -15.0) &
-            (df_active['거래량비율'] >= 120)
+            (df_active['RS_SCORE'] >= 70)
         ]
         render_unified_table(
             "🚀 윌리엄 오닐 기준 포착 종목",
-            f"CAN SLIM 기준: 이익성장 +{growth_cut}%↑ + 52주 신고가 근접(-15% 이내) + 거래량 120%↑ 유입",
+            f"CAN SLIM 기준: 이익성장 +{growth_cut}%↑ + RS 상대강도 70점 이상 주도주 + 52주 신고가 근접",
             df_oneil, "거래대금_정렬", "52주최고가대비"
         )
 
-    # [탭 3] 피터 린치
     with tab_lynch:
         df_lynch = df_active[
             (df_active['PEG'] > 0) &
@@ -568,7 +658,6 @@ if not df_active.empty:
             df_lynch, "거래대금_정렬", "6개월최고가대비"
         )
 
-    # [탭 4] 워렌 버핏
     with tab_buffett:
         if is_korea:
             df_buffett = df_active[
@@ -589,24 +678,22 @@ if not df_active.empty:
             df_buffett, "시가총액_정렬", "52주최고가대비"
         )
 
-    # [탭 5] 제시 리버모어
     with tab_livermore:
         df_livermore = df_active[
-            (df_active['6개월최고가대비'] >= -2.0) &
-            (df_active['거래량비율'] >= 150) &
+            (df_active['6개월최고가대비'] >= -2.5) &
+            (df_active['거래량비율'] >= 140) &
             (df_active['정배열'] == True)
         ]
         render_unified_table(
             "⚡ 제시 리버모어 기준 포착 종목",
-            "피벗 포인트 돌파 기준: 6개월 최고가 돌파(-2% 이상) + 20일 평균 대비 거래량 150%↑ 폭발",
+            "피벗 포인트 돌파 기준: 6개월 최고가 돌파(-2.5% 이상) + 거래량 140%↑ 폭발 (VCP 수축 후 돌파 우선 정렬)",
             df_livermore, "거래대금_정렬", "6개월최고가대비"
         )
 
-    # [탭 6] 스탠 와인스타인
     with tab_weinstein:
         df_weinstein = df_active[df_active['와인스타인통과'] == True]
         render_unified_table(
             "📊 스탠 와인스타인 기준 포착 종목 (Stage 2 상승 초입)",
-            "차트 스테이지 분석: 우상향 전환한 30주(150일) 이동평균선을 거래량 150%↑ 동반 돌파하는 상승 초입 종목",
+            "차트 스테이지 분석: 우상향 전환한 30주(150일) 이동평균선을 거래량 140%↑ 동반 돌파하는 상승 초입 종목",
             df_weinstein, "거래대금_정렬", "6개월최고가대비"
         )

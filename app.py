@@ -44,7 +44,7 @@ with st.sidebar:
         min_amt_kr = st.number_input("최소 거래대금 (억원)", value=30, step=10)
     else:
         min_cap_us = st.number_input("최소 시가총액 (Billion $, 십억달러)", value=10.0, step=2.0, help="10B = 약 14조원 이상 대형주")
-        min_amt_us = st.number_input("최소 일 거래대금 (Million $, 백만달러)", value=100.0, step=20.0, help="100M = 약 1,400억원 이상 유동성")
+        min_amt_us = st.number_input("최소 20일 평균 거래대금 (Million $)", value=50.0, step=10.0, help="50M = 약 700억원 이상 유동성")
 
     top_n = st.slider("탭별 추출 종목 수", 3, 10, 5)
     scan_btn = st.button(
@@ -119,7 +119,9 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
     diff_52w = ((curr_price - high_52w) / high_52w) * 100
 
     avg_vol_20 = float(volume.iloc[-21:-1].mean())
-    vol_ratio = (float(volume.iloc[-1]) / avg_vol_20) * 100 if avg_vol_20 > 0 else 0
+    last_vol = float(volume.iloc[-1])
+    vol_ratio = (last_vol / avg_vol_20) * 100 if avg_vol_20 > 0 else 0
+    avg_amt_m = (curr_price * avg_vol_20) / 1_000_000  # 20일 평균 일 거래대금 (백만 달러)
 
     ma20 = float(close.rolling(20).mean().iloc[-1])
     ma50 = float(close.rolling(50).mean().iloc[-1])
@@ -129,6 +131,7 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
     ma200_1m_ago = float(close.rolling(200).mean().iloc[-21])
 
     is_uptrend = (curr_price > ma50) and (ma50 >= ma150)
+    is_above_200 = (curr_price > ma200)
 
     # 미너비니 2단계 상승추세
     pass_minervini = (
@@ -143,7 +146,7 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
         (0.0 <= diff_ma150 <= 12.0) and
         (ma150 > ma150_1m_ago) and
         (curr_price > prev_price) and
-        (vol_ratio >= 135)
+        (vol_ratio >= 130)
     )
 
     # VCP (변동성 축소 패턴)
@@ -165,10 +168,12 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
 
     return {
         'curr_price': curr_price,
+        'avg_amt_m': round(avg_amt_m, 1),
         'diff_6m': round(diff_6m, 1),
         'diff_52w': round(diff_52w, 1),
         'vol_ratio': int(vol_ratio),
         'is_uptrend': is_uptrend,
+        'is_above_200': is_above_200,
         'pass_minervini': pass_minervini,
         'pass_weinstein': pass_weinstein,
         'is_vcp': is_vcp,
@@ -289,17 +294,18 @@ def fetch_kr_news_and_supply(ticker):
     return (" / ".join(news_titles[:4]) if news_titles else "최근 특이 뉴스 없음"), supply_info
 
 # =====================================================================
-# 4. [미국 주식] NASDAQ 공식 스크리너 API + 이중 차트 + Finviz 재무 엔진
-#    (S&P 500 + 나스닥 + 다우존스 전 종목 커버 & 차단 우회)
+# 4. [미국 주식] 장 마감 시간대에도 정상 작동하는 유니버스 + 이중 차트 + Finviz 엔진
 # =====================================================================
-def fetch_us_universe_from_nasdaq(min_cap_b, min_amt_m):
+@st.cache_data(ttl=43200, show_spinner=False)
+def get_us_universe_all():
+    candidates = []
+    # 1순위: NASDAQ 공식 스크리너 API (거래량 0 체크 제외 -> 장 시작 전에도 시총 기준 완벽 로드)
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         'Accept': 'application/json, text/plain, */*',
         'Origin': 'https://www.nasdaq.com',
         'Referer': 'https://www.nasdaq.com/'
     }
-    candidates = []
     for exchange in ['nasdaq', 'nyse']:
         try:
             url = f"https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=3500&exchange={exchange}"
@@ -310,33 +316,49 @@ def fetch_us_universe_from_nasdaq(min_cap_b, min_amt_m):
                 if not sym or '^' in sym or '/' in sym or '.' in sym:
                     continue
                 try:
-                    price = float(str(r.get('lastsale', '0')).replace('$', '').replace(',', '').strip())
-                    vol = float(str(r.get('volume', '0')).replace(',', '').strip())
                     mcap = float(str(r.get('marketCap', '0')).replace(',', '').strip())
                 except ValueError:
                     continue
-
                 mcap_b = mcap / 1_000_000_000
-                amt_m = (price * vol) / 1_000_000
-
-                if mcap_b >= min_cap_b and amt_m >= min_amt_m:
+                if mcap_b >= 5.0:
                     candidates.append({
                         'ticker': sym,
                         'name': str(r.get('name', sym)).split(' Common Stock')[0].split(' Inc')[0][:28],
-                        'sector': str(r.get('sector') or r.get('industry') or ('NASDAQ' if exchange == 'nasdaq' else 'NYSE')),
+                        'sector': str(r.get('sector') or r.get('industry') or exchange.upper()),
                         'exchange': exchange.upper(),
-                        'marcap_b': round(mcap_b, 1),
-                        'amt_m': round(amt_m, 1)
+                        'marcap_b': round(mcap_b, 1)
                     })
         except Exception:
             continue
 
-    # 시가총액 상위 최대 280개 핵심 주도주(S&P500 + 나스닥100 + 다우30 모두 포함)로 압축
+    # 2순위 백업: 나스닥 API 응답 지연 시 FinanceDataReader S&P500 + NASDAQ 목록 자동 활용
+    if not candidates:
+        try:
+            sp = fdr.StockListing('S&P500')
+            for _, r in sp.iterrows():
+                sym = str(r['Symbol']).replace('.', '-').strip()
+                candidates.append({
+                    'ticker': sym,
+                    'name': str(r['Name'])[:28],
+                    'sector': str(r.get('Sector', 'US Equity')),
+                    'exchange': 'S&P500',
+                    'marcap_b': 25.0
+                })
+        except Exception:
+            pass
+
+    # 중복 제거 후 시가총액 상위 250개 핵심 기업(S&P500 + 나스닥100 + 다우30 커버) 정렬
+    seen = set()
+    unique_list = []
     candidates.sort(key=lambda x: x['marcap_b'], reverse=True)
-    return candidates[:280]
+    for c in candidates:
+        if c['ticker'] not in seen:
+            seen.add(c['ticker'])
+            unique_list.append(c)
+    return unique_list[:250]
 
 def get_us_1y_ohlcv(ticker):
-    # 1순위: Yahoo Finance v8 Chart API (단일 종목 JSON)
+    # 1순위: Yahoo Finance v8 Chart API
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'}
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?range=1y&interval=1d"
@@ -355,7 +377,7 @@ def get_us_1y_ohlcv(ticker):
     except Exception:
         pass
 
-    # 2순위 백업: Stooq 일봉 CSV (클라우드 차단 없는 무료 데이터소스)
+    # 2순위 백업: Stooq 일봉 CSV
     try:
         stooq_url = f"https://stooq.com/q/d/l/?s={ticker.lower()}.us&i=d"
         r = requests.get(stooq_url, timeout=6)
@@ -369,7 +391,6 @@ def get_us_1y_ohlcv(ticker):
     return None
 
 def fetch_finviz_fundamentals(ticker):
-    # Finviz 스냅샷 테이블에서 핵심 재무지표 파싱
     defaults = {'growth': 15.0, 'opm': 12.0, 'roe': 15.0, 'debt': 60.0, 'per': 22.0, 'pbr': 3.5, 'peg': 1.4}
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
@@ -381,7 +402,7 @@ def fetch_finviz_fundamentals(ticker):
             if not m:
                 return None
             val = m.group(1).replace('%', '').replace(',', '').strip()
-            if val == '-' or val == '':
+            if val in ('-', ''):
                 return None
             try:
                 return float(val)
@@ -414,7 +435,7 @@ def fetch_finviz_fundamentals(ticker):
     except Exception:
         return defaults
 
-def process_single_us_stock(item, idx_returns):
+def process_single_us_stock(item, min_amt_m, idx_returns):
     ticker = item['ticker']
     df_ohlcv = get_us_1y_ohlcv(ticker)
     if df_ohlcv is None:
@@ -424,8 +445,12 @@ def process_single_us_stock(item, idx_returns):
     if not tech:
         return None
 
-    # 1차 차트 필터 (정배열 상승추세 또는 와인스타인 2단계 돌파) 통과 종목만 재무 상세 조회
-    if not (tech['is_uptrend'] or tech['pass_weinstein']):
+    # 20일 평균 일 거래대금 기준 필터 (미국 장 마감 중에도 정상 통과)
+    if tech['avg_amt_m'] < min_amt_m:
+        return None
+
+    # 약세장에서도 후보군이 빠지지 않도록 200일선 위 또는 정배열/와인스타인 종목 전체 포함
+    if not (tech['is_above_200'] or tech['is_uptrend'] or tech['pass_weinstein']):
         return None
 
     fund = fetch_finviz_fundamentals(ticker)
@@ -441,8 +466,8 @@ def process_single_us_stock(item, idx_returns):
         '손절가_표시': f"${tech['stop_loss']:,.2f}<br><span style='font-size:11px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
         '6개월최고가대비': tech['diff_6m'],
         '52주최고가대비': tech['diff_52w'],
-        '거래대금_정렬': item['amt_m'],
-        '거래대금_표시': f"${item['amt_m']:,.0f}M",
+        '거래대금_정렬': tech['avg_amt_m'],
+        '거래대금_표시': f"${tech['avg_amt_m']:,.0f}M",
         '거래량비율': tech['vol_ratio'],
         '정배열': tech['is_uptrend'],
         '미너비니통과': tech['pass_minervini'],
@@ -477,7 +502,7 @@ def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str
 
     [종목 팩트]
     - 종목: {name} ({ticker}) / 업종: {sector} / 시총: {marcap_str}
-    - 현재가: {price_str} / 거래대금: {amt_str} (거래량 {vol_ratio}%)
+    - 현재가: {price_str} / 일평균 거래대금: {amt_str} (최근 거래량 {vol_ratio}%)
     - 차트 강도: 6개월 고점 대비 {diff_6m}% / 상대강도 RS {rs_score}점 / 패턴: {vcp_str}
     - 실적/밸류: 이익성장 {growth_rate}%, 영업이익률 {opm}%, ROE {roe}%, PER {per}배, PEG {peg}
     {extra_context}
@@ -501,8 +526,8 @@ def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str
         return "<br>".join(lines[:2])
     except Exception:
         return (
-            f"• 핵심 포인트: RS {rs_score}점·이익성장 {growth_rate}% 기반 거래량 {vol_ratio}% 동반 돌파<br>"
-            f"• 확인할 점: PER {per}배(PEG {peg}) 밸류에이션 부담 및 단기 차익실현 매물 소화 여부 확인"
+            f"• 핵심 포인트: RS {rs_score}점·이익성장 {growth_rate}% 기반 추세 강세 (거래량 {vol_ratio}%)<br>"
+            f"• 확인할 점: PER {per}배(PEG {peg}) 밸류에이션 부담 및 단기 매물 소화 여부 확인"
         )
 
 # =====================================================================
@@ -609,8 +634,8 @@ elif regime_level == "warning":
 else:
     st.error(f"**🚦 시장 신호등: {regime_status}** — {regime_desc}")
 
-state_key = "pro2_df_kr" if is_korea else "pro2_df_us"
-time_key = "pro2_time_kr" if is_korea else "pro2_time_us"
+state_key = "pro3_df_kr" if is_korea else "pro3_df_us"
+time_key = "pro3_time_kr" if is_korea else "pro3_time_us"
 
 if scan_btn or state_key not in st.session_state:
     if is_korea:
@@ -643,13 +668,14 @@ if scan_btn or state_key not in st.session_state:
             status.update(label="✅ 한국 시장 PRO 스캔 완료!", state="complete", expanded=False)
     else:
         with st.status("🇺🇸 미국 주식(S&P 500 · 나스닥 · 다우존스) 전 종목 스캔 중...", expanded=True) as status:
-            st.write("1️⃣ 나스닥·NYSE 전 종목에서 시총·거래대금 상위 핵심 주도주 추출 중...")
-            candidates = fetch_us_universe_from_nasdaq(min_cap_us, min_amt_us)
-            st.write(f"2️⃣ 유동성 상위 {len(candidates)}개 미국 대형주 차트·Finviz 재무·RS·VCP 분석 중 (약 25~35초 소요)...")
+            st.write("1️⃣ 미국 상장 시총 상위 핵심 유니버스 로드 중...")
+            raw_list = get_us_universe_all()
+            candidates = [c for c in raw_list if c['marcap_b'] >= min_cap_us]
+            st.write(f"2️⃣ 시총 ${min_cap_us}B 이상 {len(candidates)}개 미국 대표주 1년 차트·Finviz 재무 분석 중 (약 25~35초 소요)...")
 
             profiles = []
-            with ThreadPoolExecutor(max_workers=10) as executor:
-                futures = [executor.submit(process_single_us_stock, c, idx_returns) for c in candidates]
+            with ThreadPoolExecutor(max_workers=12) as executor:
+                futures = [executor.submit(process_single_us_stock, c, min_amt_us, idx_returns) for c in candidates]
                 for f in futures:
                     res = f.result()
                     if res:
@@ -664,22 +690,25 @@ if scan_btn or state_key not in st.session_state:
 
 df_active = st.session_state.get(state_key, pd.DataFrame())
 
+market_label = "🇰🇷 한국 시장 (KOSPI·KOSDAQ)" if is_korea else "🇺🇸 미국 시장 (S&P 500·NASDAQ·DOW)"
+vcp_cnt = int(df_active['VCP포착'].sum()) if (not df_active.empty and 'VCP포착' in df_active.columns) else 0
+st.markdown(f"**선택 시장:** {market_label} | **기준 일시:** {st.session_state.get(time_key, '-')} | **1차 상승추세 통과:** {len(df_active)}개 (🔥 VCP 변동성 축소 포착: **{vcp_cnt}개**)")
+
+# 종목이 0개여도 6개 탭은 항상 표시
+tab_all, tab_oneil, tab_lynch, tab_buffett, tab_livermore, tab_weinstein = st.tabs([
+    "🏆 4단계 통합 (오닐→린치→미너비니→리버모어)",
+    "🚀 윌리엄 오닐",
+    "💎 피터 린치",
+    "🏰 워렌 버핏",
+    "⚡ 제시 리버모어",
+    "📊 스탠 와인스타인 (차티스트)"
+])
+
 if df_active.empty:
-    st.warning("현재 필터 기준을 통과한 종목이 없습니다. 왼쪽 사이드바의 최소 시가총액이나 거래대금을 조금 낮춘 뒤 다시 스캔 버튼을 눌러주세요.")
+    for tab in [tab_all, tab_oneil, tab_lynch, tab_buffett, tab_livermore, tab_weinstein]:
+        with tab:
+            st.info("현재 필터 조건에 부합하는 종목이 없습니다. 왼쪽 사이드바에서 시가총액·거래대금 기준을 낮춘 뒤 스캔 버튼을 눌러주세요.")
 else:
-    market_label = "🇰🇷 한국 시장 (KOSPI·KOSDAQ)" if is_korea else "🇺🇸 미국 시장 (S&P 500·NASDAQ·DOW)"
-    vcp_cnt = int(df_active['VCP포착'].sum())
-    st.markdown(f"**선택 시장:** {market_label} | **기준 일시:** {st.session_state.get(time_key)} | **1차 상승추세 통과:** {len(df_active)}개 (🔥 VCP 변동성 축소 포착: **{vcp_cnt}개**)")
-
-    tab_all, tab_oneil, tab_lynch, tab_buffett, tab_livermore, tab_weinstein = st.tabs([
-        "🏆 4단계 통합 (오닐→린치→미너비니→리버모어)",
-        "🚀 윌리엄 오닐",
-        "💎 피터 린치",
-        "🏰 워렌 버핏",
-        "⚡ 제시 리버모어",
-        "📊 스탠 와인스타인 (차티스트)"
-    ])
-
     growth_cut = 25.0 if is_korea else 15.0
     peg_cut_all = 1.2 if is_korea else 1.8
     peg_cut_lynch = 1.0 if is_korea else 1.5
@@ -694,7 +723,7 @@ else:
             (df_active['PEG'] > 0) & (df_active['PEG'] <= peg_cut_all) &
             (df_active['미너비니통과'] == True)
         )
-        cond_4 = (df_active['6개월최고가대비'] >= -3.0) & (df_active['거래량비율'] >= 135)
+        cond_4 = (df_active['6개월최고가대비'] >= -3.0) & (df_active['거래량비율'] >= 130)
 
         df_4pass = df_active[cond_123 & cond_4].copy()
         df_4pass['통과상태'] = "★[4단계올패스]"
@@ -763,12 +792,12 @@ else:
     with tab_livermore:
         df_livermore = df_active[
             (df_active['6개월최고가대비'] >= -2.5) &
-            (df_active['거래량비율'] >= 135) &
+            (df_active['거래량비율'] >= 130) &
             (df_active['정배열'] == True)
         ]
         render_unified_table(
             "⚡ 제시 리버모어 기준 포착 종목",
-            "피벗 포인트 돌파 기준: 6개월 최고가 돌파(-2.5% 이상) + 거래량 135%↑ 폭발 (VCP 수축 후 돌파 우선 정렬)",
+            "피벗 포인트 돌파 기준: 6개월 최고가 돌파(-2.5% 이상) + 거래량 130%↑ 폭발 (VCP 수축 후 돌파 우선 정렬)",
             df_livermore, "거래대금_정렬", "6개월최고가대비"
         )
 
@@ -776,6 +805,6 @@ else:
         df_weinstein = df_active[df_active['와인스타인통과'] == True]
         render_unified_table(
             "📊 스탠 와인스타인 기준 포착 종목 (Stage 2 상승 초입)",
-            "차트 스테이지 분석: 우상향 전환한 30주(150일) 이동평균선을 거래량 135%↑ 동반 돌파하는 상승 초입 종목",
+            "차트 스테이지 분석: 우상향 전환한 30주(150일) 이동평균선을 거래량 130%↑ 동반 돌파하는 상승 초입 종목",
             df_weinstein, "거래대금_정렬", "6개월최고가대비"
         )

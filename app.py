@@ -157,6 +157,9 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
     r12 = ((curr_price - float(close.iloc[0])) / float(close.iloc[0])) * 100 - idx_returns[2]
     rs_raw = (r3 * 0.4) + (r6 * 0.3) + (r12 * 0.3)
 
+    # RS 원점수를 직관적인 1~99 환산 점수로 변환 (개별 조회용 보조)
+    rs_est_score = int(np.clip(50 + rs_raw * 0.8, 1, 99))
+
     stop_7pct = curr_price * 0.93
     stop_loss = max(stop_7pct, ma20) if ma20 < curr_price else stop_7pct
     stop_pct = ((stop_loss - curr_price) / curr_price) * 100
@@ -173,6 +176,7 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
         'pass_weinstein': pass_weinstein,
         'is_vcp': is_vcp,
         'rs_raw': rs_raw,
+        'rs_est': rs_est_score,
         'stop_loss': stop_loss,
         'stop_pct': round(stop_pct, 1)
     }
@@ -180,6 +184,13 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
 # =====================================================================
 # 3. [한국 주식] 데이터 수집 함수
 # =====================================================================
+@st.cache_data(ttl=43200, show_spinner=False)
+def get_kr_stock_list():
+    df_all = pd.concat([fdr.StockListing('KOSPI'), fdr.StockListing('KOSDAQ')], ignore_index=True)
+    df_all['Marcap'] = pd.to_numeric(df_all['Marcap'], errors='coerce').fillna(0)
+    df_all['Amount'] = pd.to_numeric(df_all['Amount'], errors='coerce').fillna(0)
+    return df_all
+
 def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
     ticker = str(row_dict['Code']).zfill(6)
     name = row_dict['Name']
@@ -233,6 +244,8 @@ def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
 
         curr_p = int(tech['curr_price'])
         stop_p = int(tech['stop_loss'])
+        if amount_uk == 0:
+            amount_uk = int((curr_p * float(ohlcv['Volume'].iloc[-1])) // 100_000_000)
         marcap_str = f"{marcap_uk / 10000:.1f}조원" if marcap_uk >= 10000 else f"{marcap_uk:,}억원"
 
         return {
@@ -254,6 +267,7 @@ def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
             '와인스타인통과': tech['pass_weinstein'],
             'VCP포착': tech['is_vcp'],
             'RS_RAW': tech['rs_raw'],
+            'RS_SCORE': tech['rs_est'],
             '이익성장률': round(growth_rate, 1),
             '영업이익률': round(opm, 1),
             'ROE': round(roe, 1),
@@ -381,7 +395,6 @@ def get_us_1y_ohlcv(ticker):
     return None
 
 def fetch_us_real_fundamentals(ticker, tech):
-    # 차트 기반 실제 1년 주가수익률로 상대 성장 모멘텀 초기값 설정 (전 종목 동일값 방지)
     est_growth = round(max(5.0, min(65.0, 12.0 + tech['rs_raw'] * 0.4)), 1)
     est_per = round(max(10.0, min(45.0, 18.0 + (tech['diff_52w'] + 20) * 0.4)), 1)
     result = {
@@ -391,16 +404,29 @@ def fetch_us_real_fundamentals(ticker, tech):
         'debt': 65.0,
         'per': est_per,
         'pbr': 3.2,
-        'peg': round(est_per / est_growth, 2)
+        'peg': round(est_per / est_growth, 2),
+        'marcap_b': None,
+        'name': ticker,
+        'sector': 'US Equity'
     }
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
-        url = f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{ticker}?modules=financialData,defaultKeyStatistics"
+        url = f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{ticker}?modules=financialData,defaultKeyStatistics,price,summaryProfile"
         r = requests.get(url, headers=headers, timeout=4)
         if r.status_code == 200:
             res = r.json()['quoteSummary']['result'][0]
             fin = res.get('financialData', {})
             ks = res.get('defaultKeyStatistics', {})
+            pr = res.get('price', {})
+            sp = res.get('summaryProfile', {})
+
+            if pr.get('shortName'):
+                result['name'] = pr['shortName']
+            if sp.get('sector'):
+                result['sector'] = sp['sector']
+            mcap_raw = pr.get('marketCap', {}).get('raw')
+            if mcap_raw:
+                result['marcap_b'] = round(mcap_raw / 1_000_000_000, 1)
 
             eg = fin.get('earningsGrowth', {}).get('raw') or fin.get('revenueGrowth', {}).get('raw')
             if eg is not None:
@@ -436,7 +462,6 @@ def fetch_us_real_fundamentals(ticker, tech):
     return result
 
 def fetch_us_yahoo_news(ticker):
-    # Yahoo Finance 공식 RSS 피드에서 해당 티커의 최신 실제 뉴스 헤드라인 수집
     titles = []
     try:
         headers = {'User-Agent': 'Mozilla/5.0'}
@@ -452,7 +477,7 @@ def fetch_us_yahoo_news(ticker):
         pass
     return " / ".join(titles) if titles else "최근 주요 영문 뉴스 헤드라인 없음"
 
-def process_single_us_stock(item, min_amt_m, idx_returns):
+def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
     ticker = item['ticker']
     df_ohlcv = get_us_1y_ohlcv(ticker)
     if df_ohlcv is None:
@@ -462,21 +487,24 @@ def process_single_us_stock(item, min_amt_m, idx_returns):
     if not tech:
         return None
 
-    if tech['avg_amt_m'] < min_amt_m:
-        return None
-
-    if not (tech['is_above_200'] or tech['is_uptrend'] or tech['pass_weinstein']):
-        return None
+    if not bypass_filter:
+        if tech['avg_amt_m'] < min_amt_m:
+            return None
+        if not (tech['is_above_200'] or tech['is_uptrend'] or tech['pass_weinstein']):
+            return None
 
     fund = fetch_us_real_fundamentals(ticker, tech)
+    mcap_b = fund['marcap_b'] if fund['marcap_b'] else item.get('marcap_b', 0.0)
+    disp_name = item.get('name') if item.get('name') != ticker else fund['name']
+    disp_sector = item.get('sector') if item.get('sector') != 'US Equity' else fund['sector']
 
     return {
         '시장': 'US',
         '종목코드': ticker,
-        '종목명': item['name'],
-        '업종': f"{item['sector']} · {item['exchange']}",
-        '시가총액_정렬': item['marcap_b'],
-        '시가총액_표시': f"${item['marcap_b']}B",
+        '종목명': disp_name,
+        '업종': f"{disp_sector} · {item.get('exchange', 'US')}",
+        '시가총액_정렬': mcap_b,
+        '시가총액_표시': f"${mcap_b}B" if mcap_b > 0 else "N/A",
         '종가_표시': f"${tech['curr_price']:,.2f}",
         '손절가_표시': f"${tech['stop_loss']:,.2f}<br><span style='font-size:11px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
         '6개월최고가대비': tech['diff_6m'],
@@ -489,6 +517,7 @@ def process_single_us_stock(item, min_amt_m, idx_returns):
         '와인스타인통과': tech['pass_weinstein'],
         'VCP포착': tech['is_vcp'],
         'RS_RAW': tech['rs_raw'],
+        'RS_SCORE': tech['rs_est'],
         '이익성장률': fund['growth'],
         '영업이익률': fund['opm'],
         'ROE': fund['roe'],
@@ -499,7 +528,7 @@ def process_single_us_stock(item, min_amt_m, idx_returns):
     }
 
 # =====================================================================
-# 5. [공통] 실제 뉴스 기반 Gemini AI 팩트 코멘트 생성 (100% 종목별 맞춤 출력)
+# 5. [공통] 실제 뉴스 기반 Gemini AI 팩트 코멘트 생성
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str, price_str, diff_6m, diff_52w, amt_str, vol_ratio, rs_score, is_vcp, growth_rate, opm, roe, per, peg):
@@ -510,7 +539,7 @@ def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str
         us_news = fetch_us_yahoo_news(ticker)
         extra_context = f"- 야후 파이낸스 최신 실제 뉴스: {us_news}"
 
-    vcp_str = "VCP 변동성 축소 포착(매물 소화 완료)" if is_vcp else "일반 추세"
+    vcp_str = "VCP 변동성 축소 포착(매물 소화 완료)" if is_vcp else "일반 추세(변동성 축소 미포착)"
 
     prompt = f"""
     당신은 여의도와 월스트리트를 커버하는 수석 퀀트 애널리스트입니다.
@@ -524,7 +553,7 @@ def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str
     {extra_context}
 
     [작성 규칙]
-    1. 반드시 위 [최신 뉴스]에 나온 실제 이슈(실적 발표, 신제품, 목표주가 상향, AI 투자, 규제/소송 등)와 구체적 수치를 연결해 한국어로 설명하세요.
+    1. 반드시 위 [최신 뉴스]에 나온 실제 이슈와 구체적 수치를 연결해 한국어로 설명하세요.
     2. 반드시 아래 2줄 형식으로만 출력하세요 (다른 말 금지):
        • 핵심 포인트: (실제 뉴스 촉매와 실적·RS·차트 강점을 결합한 핵심 1문장)
        • 확인할 점: (뉴스 또는 밸류에이션·고점 이격상 주의해야 할 구체적 리스크 1문장)
@@ -541,15 +570,53 @@ def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str
     except Exception:
         pass
 
-    # 만일 API 한도 초과 시에도 종목별 고유 뉴스와 수치가 그대로 표시되도록 백업 구성
     news_snippet = extra_context.split(": ", 1)[-1][:55]
     return (
-        f"• 핵심 포인트: RS {rs_score}점(고점대비 {diff_52w}%) 강세 및 최근 이슈({news_snippet}...) 주목<br>"
+        f"• 핵심 포인트: RS {rs_score}점(고점대비 {diff_52w}%) 흐름 및 최근 이슈({news_snippet}...) 주목<br>"
         f"• 확인할 점: 추정 PER {per}배(이익성장 {growth_rate}%) 수준으로 단기 변동성 확대 여부 점검"
     )
 
 # =====================================================================
-# 6. [공통] 테이블 렌더링 (모든 헤더/데이터 셀 완벽 가운데 정렬 + 손절가 포함)
+# 6. [신규] 개별 종목 검색 & 정밀 진단 엔진 (한국·미국 자동 판별)
+# =====================================================================
+def diagnose_single_query(query_str):
+    q = query_str.strip()
+    if not q:
+        return None, "종목명 또는 티커(코드)를 입력해 주세요."
+
+    # 1) 한국 주식인지 판별 (한글 포함 또는 6자리 숫자)
+    is_kr_query = any('\uac00' <= ch <= '\ud7a3' for ch in q) or (q.isdigit() and len(q) == 6)
+
+    if is_kr_query:
+        df_kr_all = get_kr_stock_list()
+        if q.isdigit():
+            matched = df_kr_all[df_kr_all['Code'].astype(str).str.zfill(6) == q.zfill(6)]
+        else:
+            matched = df_kr_all[df_kr_all['Name'].str.upper() == q.upper()]
+            if matched.empty:
+                matched = df_kr_all[df_kr_all['Name'].str.contains(q, case=False, na=False)]
+        if matched.empty:
+            return None, f"한국 시장(KOSPI·KOSDAQ)에서 '{q}' 종목을 찾지 못했습니다."
+
+        row_dict = matched.iloc[0].to_dict()
+        _, _, _, kr_idx_ret = get_market_regime(True)
+        one_year_ago = (datetime.now() - timedelta(days=370)).strftime("%Y-%m-%d")
+        profile = fetch_kr_stock_profile(row_dict, one_year_ago, kr_idx_ret)
+        if not profile:
+            return None, f"'{row_dict['Name']}'의 차트 데이터가 부족하여 분석할 수 없습니다."
+        return profile, None
+    else:
+        # 미국 주식 (티커 대문자 변환)
+        ticker = q.upper()
+        _, _, _, us_idx_ret = get_market_regime(False)
+        item = {'ticker': ticker, 'name': ticker, 'sector': 'US Equity', 'exchange': 'US', 'marcap_b': 0.0}
+        profile = process_single_us_stock(item, 0, us_idx_ret, bypass_filter=True)
+        if not profile:
+            return None, f"미국 시장에서 티커 '{ticker}'를 찾지 못했거나 상장 기간(200거래일)이 부족합니다."
+        return profile, None
+
+# =====================================================================
+# 7. [공통] 테이블 렌더링 (모든 헤더/데이터 셀 완벽 가운데 정렬 + 손절가 포함)
 # =====================================================================
 def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, status_tag=False):
     st.subheader(f"{title_text} ({len(df_sub)}개)")
@@ -642,8 +709,73 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
     st.markdown("".join(html_parts), unsafe_allow_html=True)
 
 # =====================================================================
-# 7. 메인 실행부 (시장 신호등 + 데이터 스캔 + 탭 출력)
+# 8. 메인 실행부 (개별 종목 검색창 + 시장 신호등 + 전체 스크리닝 탭)
 # =====================================================================
+
+# [신규 UI] 개별 종목 정밀 진단 검색 바
+with st.container(border=True):
+    s_col1, s_col2 = st.columns([4.5, 1])
+    with s_col1:
+        search_query = st.text_input(
+            "🔍 개별 종목 정밀 진단 (한국 종목명/코드 또는 미국 티커 입력)",
+            placeholder="예: 삼성전자, 005930, 하이브, NVDA, AAPL, TSLA 입력 후 우측 버튼 클릭",
+            label_visibility="collapsed"
+        )
+    with s_col2:
+        search_btn = st.button("🔍 개별 종목 정밀 진단", use_container_width=True)
+
+    if search_btn and search_query:
+        with st.spinner(f"🔎 '{search_query}' 실시간 차트·재무·RS·VCP 및 5대 대가 기준 정밀 분석 중..."):
+            prof, err_msg = diagnose_single_query(search_query)
+
+        if err_msg:
+            st.error(err_msg)
+        elif prof:
+            is_kr_p = (prof['시장'] == 'KR')
+            g_cut = 25.0 if is_kr_p else 15.0
+            peg_cut = 1.0 if is_kr_p else 1.5
+            roe_cut = 12.0 if is_kr_p else 15.0
+            opm_cut = 10.0 if is_kr_p else 12.0
+            debt_cut = 80.0 if is_kr_p else 120.0
+
+            pass_oneil = (prof['이익성장률'] >= g_cut) and prof['정배열'] and (prof['52주최고가대비'] >= -15.0)
+            pass_lynch = (0 < prof['PEG'] <= peg_cut) and (prof['이익성장률'] >= 15.0)
+            pass_buffett = (prof['ROE'] >= roe_cut) and (prof['영업이익률'] >= opm_cut) and (prof['부채비율'] < debt_cut)
+            pass_livermore = (prof['6개월최고가대비'] >= -2.5) and (prof['거래량비율'] >= 130) and prof['정배열']
+            pass_weinstein = prof['와인스타인통과']
+
+            st.markdown(f"### 📋 [{prof['종목명']} (`{prof['종목코드']}`)] 정밀 진단 리포트 — `{prof['업종']}`")
+
+            m1, m2, m3, m4, m5, m6 = st.columns(6)
+            m1.metric("현재가", prof['종가_표시'], f"6개월고점 {prof['6개월최고가대비']}%")
+            m2.metric("권장 손절가", prof['손절가_표시'].split('<br>')[0], prof['손절가_표시'].split('(')[1].replace(')</span>', ''))
+            m3.metric("💪 상대강도 (RS)", f"{prof['RS_SCORE']}점", "80↑ 주도주" if prof['RS_SCORE'] >= 80 else "보통/약세")
+            m4.metric("🔥 VCP 패턴", "포착 완료 ✅" if prof['VCP포착'] else "미포착", "매물 소화" if prof['VCP포착'] else "변동성 일반")
+            m5.metric("시가총액 / 거래대금", prof['시가총액_표시'], prof['거래대금_표시'])
+            m6.metric("이익성장 / PEG", f"{prof['이익성장률']}%", f"PER {prof['PER']} / PEG {prof['PEG']}")
+
+            st.markdown(
+                f"**🏆 5대 대가 기준 충족 성적표:** &nbsp;&nbsp;"
+                f"🚀 윌리엄 오닐: {'✅ 통과' if pass_oneil else '❌ 미달'} &nbsp;|&nbsp; "
+                f"💎 피터 린치: {'✅ 통과' if pass_lynch else '❌ 미달'} &nbsp;|&nbsp; "
+                f"🏰 워렌 버핏: {'✅ 통과' if pass_buffett else '❌ 미달'} &nbsp;|&nbsp; "
+                f"⚡ 제시 리버모어: {'✅ 통과' if pass_livermore else '❌ 미달'} &nbsp;|&nbsp; "
+                f"📊 스탠 와인스타인: {'✅ 통과' if pass_weinstein else '❌ 미달'}"
+            )
+
+            ai_diag = generate_unified_comment(
+                prof['시장'], "개별 종목 정밀 종합 진단",
+                prof['종목코드'], prof['종목명'], prof['업종'],
+                prof['시가총액_표시'], prof['종가_표시'],
+                prof['6개월최고가대비'], prof['52주최고가대비'],
+                prof['거래대금_표시'], prof['거래량비율'],
+                prof['RS_SCORE'], prof['VCP포착'],
+                prof['이익성장률'], prof['영업이익률'], prof['ROE'],
+                prof['PER'], prof['PEG']
+            )
+            st.info(ai_diag.replace("<br>", "\n\n"))
+
+# [기존 UI] 시장 신호등 및 전 종목 스크리닝
 regime_status, regime_desc, regime_level, idx_returns = get_market_regime(is_korea)
 
 if regime_level == "success":
@@ -659,10 +791,7 @@ time_key = "pro4_time_kr" if is_korea else "pro4_time_us"
 if scan_btn or state_key not in st.session_state:
     if is_korea:
         with st.status("🇰🇷 한국 주식(코스피·코스닥) 전 종목 데이터 수집 및 분석 중...", expanded=True) as status:
-            df_all = pd.concat([fdr.StockListing('KOSPI'), fdr.StockListing('KOSDAQ')], ignore_index=True)
-            df_all['Marcap'] = pd.to_numeric(df_all['Marcap'], errors='coerce')
-            df_all['Amount'] = pd.to_numeric(df_all['Amount'], errors='coerce')
-
+            df_all = get_kr_stock_list()
             df_pool = df_all[
                 (df_all['Marcap'] >= min_cap_kr * 100_000_000) &
                 (df_all['Amount'] >= min_amt_kr * 100_000_000)

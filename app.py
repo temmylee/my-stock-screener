@@ -13,6 +13,22 @@ from concurrent.futures import ThreadPoolExecutor
 # 페이지 기본 설정
 st.set_page_config(page_title="Charles_투자대가 스크리닝 PRO", page_icon="📈", layout="wide")
 
+# 전역 스타일: 개별 진단 metric 숫자 크기 축소(잘림 방지) & 전체 가독성 개선
+st.markdown("""
+<style>
+[data-testid="stMetricValue"] {
+    font-size: 1.45rem !important;
+    line-height: 1.2 !important;
+}
+[data-testid="stMetricLabel"] {
+    font-size: 0.85rem !important;
+}
+[data-testid="stMetricDelta"] {
+    font-size: 0.78rem !important;
+}
+</style>
+""", unsafe_allow_html=True)
+
 # API 키 로드
 try:
     GEMINI_API_KEY = st.secrets["GEMINI_API_KEY"]
@@ -156,8 +172,6 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
     r6 = ((curr_price - float(close.iloc[-126])) / float(close.iloc[-126])) * 100 - idx_returns[1]
     r12 = ((curr_price - float(close.iloc[0])) / float(close.iloc[0])) * 100 - idx_returns[2]
     rs_raw = (r3 * 0.4) + (r6 * 0.3) + (r12 * 0.3)
-
-    # RS 원점수를 직관적인 1~99 환산 점수로 변환 (개별 조회용 보조)
     rs_est_score = int(np.clip(50 + rs_raw * 0.8, 1, 99))
 
     stop_7pct = curr_price * 0.93
@@ -182,7 +196,7 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
     }
 
 # =====================================================================
-# 3. [한국 주식] 데이터 수집 함수
+# 3. [한국·미국 통합] 자동완성 검색 후보 목록 구축
 # =====================================================================
 @st.cache_data(ttl=43200, show_spinner=False)
 def get_kr_stock_list():
@@ -191,6 +205,89 @@ def get_kr_stock_list():
     df_all['Amount'] = pd.to_numeric(df_all['Amount'], errors='coerce').fillna(0)
     return df_all
 
+@st.cache_data(ttl=43200, show_spinner=False)
+def get_us_universe_all():
+    candidates = []
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Accept': 'application/json, text/plain, */*',
+        'Origin': 'https://www.nasdaq.com',
+        'Referer': 'https://www.nasdaq.com/'
+    }
+    for exchange in ['nasdaq', 'nyse']:
+        try:
+            url = f"https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=3500&exchange={exchange}"
+            res = requests.get(url, headers=headers, timeout=10).json()
+            rows = res.get('data', {}).get('table', {}).get('rows', [])
+            for r in rows:
+                sym = str(r.get('symbol', '')).strip()
+                if not sym or '^' in sym or '/' in sym or '.' in sym:
+                    continue
+                try:
+                    mcap = float(str(r.get('marketCap', '0')).replace(',', '').strip())
+                except ValueError:
+                    continue
+                mcap_b = mcap / 1_000_000_000
+                if mcap_b >= 2.0:
+                    candidates.append({
+                        'ticker': sym,
+                        'name': str(r.get('name', sym)).split(' Common Stock')[0].split(' Inc')[0][:30],
+                        'sector': str(r.get('sector') or r.get('industry') or exchange.upper()),
+                        'exchange': exchange.upper(),
+                        'marcap_b': round(mcap_b, 1)
+                    })
+        except Exception:
+            continue
+
+    if not candidates:
+        try:
+            sp = fdr.StockListing('S&P500')
+            for _, r in sp.iterrows():
+                sym = str(r['Symbol']).replace('.', '-').strip()
+                candidates.append({
+                    'ticker': sym,
+                    'name': str(r['Name'])[:30],
+                    'sector': str(r.get('Sector', 'US Equity')),
+                    'exchange': 'S&P500',
+                    'marcap_b': 25.0
+                })
+        except Exception:
+            pass
+
+    seen = set()
+    unique_list = []
+    candidates.sort(key=lambda x: x['marcap_b'], reverse=True)
+    for c in candidates:
+        if c['ticker'] not in seen:
+            seen.add(c['ticker'])
+            unique_list.append(c)
+    return unique_list
+
+@st.cache_data(ttl=43200, show_spinner=False)
+def get_autocomplete_options():
+    options = ["🔍 종목명 또는 티커를 입력하세요 (예: 삼성전자, 레인보우로보틱스, NVDA, AAPL)"]
+    try:
+        df_kr = get_kr_stock_list()
+        for _, r in df_kr.iterrows():
+            code = str(r['Code']).zfill(6)
+            name = str(r['Name']).strip()
+            mkt = str(r.get('Market', 'KRX'))
+            options.append(f"🇰🇷 {name} ({code}) | {mkt}")
+    except Exception:
+        pass
+
+    try:
+        us_list = get_us_universe_all()
+        for u in us_list:
+            options.append(f"🇺🇸 {u['ticker']} - {u['name']} | {u['exchange']}")
+    except Exception:
+        pass
+
+    return options
+
+# =====================================================================
+# 4. [한국 주식] 데이터 수집 함수
+# =====================================================================
 def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
     ticker = str(row_dict['Code']).zfill(6)
     name = row_dict['Name']
@@ -256,7 +353,7 @@ def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
             '시가총액_정렬': marcap_uk,
             '시가총액_표시': marcap_str,
             '종가_표시': f"{curr_p:,}원",
-            '손절가_표시': f"{stop_p:,}원<br><span style='font-size:11px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
+            '손절가_표시': f"{stop_p:,}원<br><span style='font-size:13px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
             '6개월최고가대비': tech['diff_6m'],
             '52주최고가대비': tech['diff_52w'],
             '거래대금_정렬': amount_uk,
@@ -303,66 +400,8 @@ def fetch_kr_news_and_supply(ticker):
     return (" / ".join(news_titles[:4]) if news_titles else "최근 특이 뉴스 없음"), supply_info
 
 # =====================================================================
-# 4. [미국 주식] 유니버스 + 차트 + 실제 재무/뉴스 수집 엔진
+# 5. [미국 주식] 차트 + 실제 재무/뉴스 수집 엔진
 # =====================================================================
-@st.cache_data(ttl=43200, show_spinner=False)
-def get_us_universe_all():
-    candidates = []
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        'Accept': 'application/json, text/plain, */*',
-        'Origin': 'https://www.nasdaq.com',
-        'Referer': 'https://www.nasdaq.com/'
-    }
-    for exchange in ['nasdaq', 'nyse']:
-        try:
-            url = f"https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=3500&exchange={exchange}"
-            res = requests.get(url, headers=headers, timeout=10).json()
-            rows = res.get('data', {}).get('table', {}).get('rows', [])
-            for r in rows:
-                sym = str(r.get('symbol', '')).strip()
-                if not sym or '^' in sym or '/' in sym or '.' in sym:
-                    continue
-                try:
-                    mcap = float(str(r.get('marketCap', '0')).replace(',', '').strip())
-                except ValueError:
-                    continue
-                mcap_b = mcap / 1_000_000_000
-                if mcap_b >= 5.0:
-                    candidates.append({
-                        'ticker': sym,
-                        'name': str(r.get('name', sym)).split(' Common Stock')[0].split(' Inc')[0][:28],
-                        'sector': str(r.get('sector') or r.get('industry') or exchange.upper()),
-                        'exchange': exchange.upper(),
-                        'marcap_b': round(mcap_b, 1)
-                    })
-        except Exception:
-            continue
-
-    if not candidates:
-        try:
-            sp = fdr.StockListing('S&P500')
-            for _, r in sp.iterrows():
-                sym = str(r['Symbol']).replace('.', '-').strip()
-                candidates.append({
-                    'ticker': sym,
-                    'name': str(r['Name'])[:28],
-                    'sector': str(r.get('Sector', 'US Equity')),
-                    'exchange': 'S&P500',
-                    'marcap_b': 25.0
-                })
-        except Exception:
-            pass
-
-    seen = set()
-    unique_list = []
-    candidates.sort(key=lambda x: x['marcap_b'], reverse=True)
-    for c in candidates:
-        if c['ticker'] not in seen:
-            seen.add(c['ticker'])
-            unique_list.append(c)
-    return unique_list[:250]
-
 def get_us_1y_ohlcv(ticker):
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'}
@@ -506,7 +545,7 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
         '시가총액_정렬': mcap_b,
         '시가총액_표시': f"${mcap_b}B" if mcap_b > 0 else "N/A",
         '종가_표시': f"${tech['curr_price']:,.2f}",
-        '손절가_표시': f"${tech['stop_loss']:,.2f}<br><span style='font-size:11px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
+        '손절가_표시': f"${tech['stop_loss']:,.2f}<br><span style='font-size:13px; color:#ff4b4b;'>({tech['stop_pct']}%)</span>",
         '6개월최고가대비': tech['diff_6m'],
         '52주최고가대비': tech['diff_52w'],
         '거래대금_정렬': tech['avg_amt_m'],
@@ -528,7 +567,7 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
     }
 
 # =====================================================================
-# 5. [공통] 실제 뉴스 기반 Gemini AI 팩트 코멘트 생성
+# 6. [공통] 실제 뉴스 기반 Gemini AI 팩트 코멘트 생성
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str, price_str, diff_6m, diff_52w, amt_str, vol_ratio, rs_score, is_vcp, growth_rate, opm, roe, per, peg):
@@ -577,46 +616,39 @@ def generate_unified_comment(market, mode_name, ticker, name, sector, marcap_str
     )
 
 # =====================================================================
-# 6. [신규] 개별 종목 검색 & 정밀 진단 엔진 (한국·미국 자동 판별)
+# 7. [자동완성 지원] 개별 종목 정밀 진단 엔진
 # =====================================================================
-def diagnose_single_query(query_str):
-    q = query_str.strip()
-    if not q:
-        return None, "종목명 또는 티커(코드)를 입력해 주세요."
+def diagnose_from_selection(selected_label):
+    if not selected_label or selected_label.startswith("🔍"):
+        return None, None
 
-    # 1) 한국 주식인지 판별 (한글 포함 또는 6자리 숫자)
-    is_kr_query = any('\uac00' <= ch <= '\ud7a3' for ch in q) or (q.isdigit() and len(q) == 6)
-
-    if is_kr_query:
+    if selected_label.startswith("🇰🇷"):
+        # 형식: "🇰🇷 삼성전자 (005930) | KOSPI"
+        code_part = selected_label.split("(")[1].split(")")[0].strip()
         df_kr_all = get_kr_stock_list()
-        if q.isdigit():
-            matched = df_kr_all[df_kr_all['Code'].astype(str).str.zfill(6) == q.zfill(6)]
-        else:
-            matched = df_kr_all[df_kr_all['Name'].str.upper() == q.upper()]
-            if matched.empty:
-                matched = df_kr_all[df_kr_all['Name'].str.contains(q, case=False, na=False)]
+        matched = df_kr_all[df_kr_all['Code'].astype(str).str.zfill(6) == code_part]
         if matched.empty:
-            return None, f"한국 시장(KOSPI·KOSDAQ)에서 '{q}' 종목을 찾지 못했습니다."
+            return None, f"'{selected_label}' 데이터를 찾지 못했습니다."
 
         row_dict = matched.iloc[0].to_dict()
         _, _, _, kr_idx_ret = get_market_regime(True)
         one_year_ago = (datetime.now() - timedelta(days=370)).strftime("%Y-%m-%d")
         profile = fetch_kr_stock_profile(row_dict, one_year_ago, kr_idx_ret)
         if not profile:
-            return None, f"'{row_dict['Name']}'의 차트 데이터가 부족하여 분석할 수 없습니다."
+            return None, f"'{row_dict['Name']}'의 차트 데이터(최소 200거래일)가 부족합니다."
         return profile, None
     else:
-        # 미국 주식 (티커 대문자 변환)
-        ticker = q.upper()
+        # 형식: "🇺🇸 NVDA - NVIDIA Corporation | NASDAQ"
+        ticker = selected_label.replace("🇺🇸", "").split(" - ")[0].strip()
         _, _, _, us_idx_ret = get_market_regime(False)
         item = {'ticker': ticker, 'name': ticker, 'sector': 'US Equity', 'exchange': 'US', 'marcap_b': 0.0}
         profile = process_single_us_stock(item, 0, us_idx_ret, bypass_filter=True)
         if not profile:
-            return None, f"미국 시장에서 티커 '{ticker}'를 찾지 못했거나 상장 기간(200거래일)이 부족합니다."
+            return None, f"티커 '{ticker}'의 데이터를 불러오지 못했습니다."
         return profile, None
 
 # =====================================================================
-# 7. [공통] 테이블 렌더링 (모든 헤더/데이터 셀 완벽 가운데 정렬 + 손절가 포함)
+# 8. [공통] 테이블 렌더링 (폰트 크기 대폭 확대 + 완벽 가운데 정렬)
 # =====================================================================
 def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, status_tag=False):
     st.subheader(f"{title_text} ({len(df_sub)}개)")
@@ -649,15 +681,15 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
             badges = [f"💪RS {row['RS_SCORE']}"]
             if row['VCP포착']:
                 badges.append("🔥VCP")
-            badge_html = f"<span style='font-size:11px; color:#00b4d8;'>{' · '.join(badges)}</span>"
+            badge_html = f"<span style='font-size:13.5px; color:#00b4d8; font-weight:600;'>{' · '.join(badges)}</span>"
 
             if row['시장'] == 'US':
-                name_display = f"{row['종목코드']} ({row['종목명']})<br><span style='font-size:11px; color:#888;'>{row['업종']}</span><br>{badge_html}"
+                name_display = f"<span style='font-size:16.5px;'>{row['종목코드']} ({row['종목명']})</span><br><span style='font-size:13px; color:#999;'>{row['업종']}</span><br>{badge_html}"
             else:
-                name_display = f"{row['종목명']}<br><span style='font-size:11px; color:#888;'>({row['업종']})</span><br>{badge_html}"
+                name_display = f"<span style='font-size:17px;'>{row['종목명']}</span><br><span style='font-size:13px; color:#999;'>({row['업종']})</span><br>{badge_html}"
 
             if status_tag and '통과상태' in row:
-                name_display = f"<span style='font-size:11px; color:#ff4b4b; font-weight:bold;'>{row['통과상태']}</span><br>{name_display}"
+                name_display = f"<span style='font-size:13px; color:#ff4b4b; font-weight:bold;'>{row['통과상태']}</span><br>{name_display}"
 
             table_rows.append({
                 "순위": idx + 1,
@@ -670,23 +702,24 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
                 "핵심 포인트 및 유의사항": comment_html
             })
 
+    # 글자 크기를 16px~17px급으로 대폭 키워 가독성 극대화
     html_parts = [
         '<style>',
-        'table.charles-pro { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 10px 0 22px 0; }',
-        'table.charles-pro thead tr th { background-color: rgba(128,128,128,0.18) !important; padding: 11px 6px !important; border-bottom: 2px solid rgba(128,128,128,0.35) !important; font-weight: 700 !important; text-align: center !important; vertical-align: middle !important; white-space: nowrap; }',
-        'table.charles-pro tbody tr td { padding: 11px 8px !important; border-bottom: 1px solid rgba(128,128,128,0.2) !important; vertical-align: middle !important; line-height: 1.45; }',
-        'table.charles-pro tbody tr td.c-center { text-align: center !important; white-space: nowrap; }',
-        'table.charles-pro tbody tr td.c-left { text-align: left !important; }',
+        'table.charles-pro { width: 100%; border-collapse: collapse; font-size: 16px; margin: 12px 0 26px 0; }',
+        'table.charles-pro thead tr th { background-color: rgba(128,128,128,0.2) !important; padding: 14px 8px !important; border-bottom: 2px solid rgba(128,128,128,0.4) !important; font-size: 16px !important; font-weight: 700 !important; text-align: center !important; vertical-align: middle !important; white-space: nowrap; }',
+        'table.charles-pro tbody tr td { padding: 14px 10px !important; border-bottom: 1px solid rgba(128,128,128,0.22) !important; vertical-align: middle !important; line-height: 1.55; }',
+        'table.charles-pro tbody tr td.c-center { text-align: center !important; white-space: nowrap; font-size: 16.5px !important; }',
+        'table.charles-pro tbody tr td.c-left { text-align: left !important; font-size: 15px !important; }',
         'table.charles-pro tbody tr:hover { background-color: rgba(128,128,128,0.08); }',
         '</style>',
         '<table class="charles-pro"><thead><tr>',
-        '<th style="width:50px;">순위</th>',
-        '<th style="width:195px;">종목명 (업종)</th>',
-        '<th style="width:95px;">시가총액</th>',
-        '<th style="width:95px;">종가</th>',
-        '<th style="width:95px;">권장 손절가</th>',
-        '<th style="width:105px;">이전 최고가 대비</th>',
-        '<th style="width:95px;">거래대금</th>',
+        '<th style="width:65px;">순위</th>',
+        '<th style="width:220px;">종목명 (업종)</th>',
+        '<th style="width:115px;">시가총액</th>',
+        '<th style="width:115px;">종가</th>',
+        '<th style="width:115px;">권장 손절가</th>',
+        '<th style="width:130px;">이전 최고가 대비</th>',
+        '<th style="width:115px;">거래대금</th>',
         '<th>핵심 포인트 및 유의사항 (실시간 뉴스 · 수급 · 퀀트 팩트)</th>',
         '</tr></thead><tbody>'
     ]
@@ -694,10 +727,10 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
     for r in table_rows:
         html_parts.append(
             f'<tr>'
-            f'<td class="c-center"><b>{r["순위"]}</b></td>'
+            f'<td class="c-center"><b style="font-size:17px;">{r["순위"]}</b></td>'
             f'<td class="c-center"><b>{r["종목명 (업종)"]}</b></td>'
             f'<td class="c-center">{r["시가총액"]}</td>'
-            f'<td class="c-center">{r["종가"]}</td>'
+            f'<td class="c-center"><b>{r["종가"]}</b></td>'
             f'<td class="c-center">{r["권장 손절가"]}</td>'
             f'<td class="c-center"><b>{r["이전 최고가 대비"]}</b></td>'
             f'<td class="c-center">{r["거래대금"]}</td>'
@@ -709,24 +742,22 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
     st.markdown("".join(html_parts), unsafe_allow_html=True)
 
 # =====================================================================
-# 8. 메인 실행부 (개별 종목 검색창 + 시장 신호등 + 전체 스크리닝 탭)
+# 9. 메인 실행부 (자동완성 검색창 + 시장 신호등 + 전체 스크리닝 탭)
 # =====================================================================
 
-# [신규 UI] 개별 종목 정밀 진단 검색 바
+# [개별 종목 자동완성 검색 & 정밀 진단 카드]
 with st.container(border=True):
-    s_col1, s_col2 = st.columns([4.5, 1])
-    with s_col1:
-        search_query = st.text_input(
-            "🔍 개별 종목 정밀 진단 (한국 종목명/코드 또는 미국 티커 입력)",
-            placeholder="예: 삼성전자, 005930, 하이브, NVDA, AAPL, TSLA 입력 후 우측 버튼 클릭",
-            label_visibility="collapsed"
-        )
-    with s_col2:
-        search_btn = st.button("🔍 개별 종목 정밀 진단", use_container_width=True)
+    autocomplete_list = get_autocomplete_options()
+    selected_stock = st.selectbox(
+        "🔍 개별 종목 정밀 진단 (클릭 후 한국 종목명 또는 미국 티커를 타이핑하면 자동완성 목록이 뜹니다)",
+        options=autocomplete_list,
+        index=0,
+        label_visibility="collapsed"
+    )
 
-    if search_btn and search_query:
-        with st.spinner(f"🔎 '{search_query}' 실시간 차트·재무·RS·VCP 및 5대 대가 기준 정밀 분석 중..."):
-            prof, err_msg = diagnose_single_query(search_query)
+    if selected_stock and not selected_stock.startswith("🔍"):
+        with st.spinner(f"🔎 '{selected_stock}' 실시간 차트·재무·RS·VCP 및 5대 대가 기준 정밀 분석 중..."):
+            prof, err_msg = diagnose_from_selection(selected_stock)
 
         if err_msg:
             st.error(err_msg)
@@ -744,23 +775,28 @@ with st.container(border=True):
             pass_livermore = (prof['6개월최고가대비'] >= -2.5) and (prof['거래량비율'] >= 130) and prof['정배열']
             pass_weinstein = prof['와인스타인통과']
 
-            st.markdown(f"### 📋 [{prof['종목명']} (`{prof['종목코드']}`)] 정밀 진단 리포트 — `{prof['업종']}`")
+            st.markdown(f"#### 📋 [{prof['종목명']} (`{prof['종목코드']}`)] 정밀 진단 리포트 — `{prof['업종']}`")
 
             m1, m2, m3, m4, m5, m6 = st.columns(6)
             m1.metric("현재가", prof['종가_표시'], f"6개월고점 {prof['6개월최고가대비']}%")
             m2.metric("권장 손절가", prof['손절가_표시'].split('<br>')[0], prof['손절가_표시'].split('(')[1].replace(')</span>', ''))
             m3.metric("💪 상대강도 (RS)", f"{prof['RS_SCORE']}점", "80↑ 주도주" if prof['RS_SCORE'] >= 80 else "보통/약세")
-            m4.metric("🔥 VCP 패턴", "포착 완료 ✅" if prof['VCP포착'] else "미포착", "매물 소화" if prof['VCP포착'] else "변동성 일반")
+            m4.metric("🔥 VCP 패턴", "포착 완료" if prof['VCP포착'] else "미포착", "매물 소화" if prof['VCP포착'] else "변동성 일반")
             m5.metric("시가총액 / 거래대금", prof['시가총액_표시'], prof['거래대금_표시'])
-            m6.metric("이익성장 / PEG", f"{prof['이익성장률']}%", f"PER {prof['PER']} / PEG {prof['PEG']}")
+            peg_disp = f"{prof['PEG']}" if prof['PEG'] < 50 else "N/A"
+            m6.metric("이익성장 / PEG", f"{prof['이익성장률']}%", f"PER {prof['PER']} / PEG {peg_disp}")
 
+            # 5대 대가 성적표가 절대 2줄로 넘어가지 않도록 한 줄 컴팩트 HTML 렌더링
             st.markdown(
-                f"**🏆 5대 대가 기준 충족 성적표:** &nbsp;&nbsp;"
-                f"🚀 윌리엄 오닐: {'✅ 통과' if pass_oneil else '❌ 미달'} &nbsp;|&nbsp; "
-                f"💎 피터 린치: {'✅ 통과' if pass_lynch else '❌ 미달'} &nbsp;|&nbsp; "
-                f"🏰 워렌 버핏: {'✅ 통과' if pass_buffett else '❌ 미달'} &nbsp;|&nbsp; "
-                f"⚡ 제시 리버모어: {'✅ 통과' if pass_livermore else '❌ 미달'} &nbsp;|&nbsp; "
-                f"📊 스탠 와인스타인: {'✅ 통과' if pass_weinstein else '❌ 미달'}"
+                f"<div style='font-size:14.5px; padding:8px 0; white-space:nowrap; overflow-x:auto;'>"
+                f"<b>🏆 5대 대가 성적표:</b> &nbsp;"
+                f"🚀 오닐 <b>{'✅통과' if pass_oneil else '❌미달'}</b> &nbsp;│&nbsp; "
+                f"💎 린치 <b>{'✅통과' if pass_lynch else '❌미달'}</b> &nbsp;│&nbsp; "
+                f"🏰 버핏 <b>{'✅통과' if pass_buffett else '❌미달'}</b> &nbsp;│&nbsp; "
+                f"⚡ 리버모어 <b>{'✅통과' if pass_livermore else '❌미달'}</b> &nbsp;│&nbsp; "
+                f"📊 와인스타인 <b>{'✅통과' if pass_weinstein else '❌미달'}</b>"
+                f"</div>",
+                unsafe_allow_html=True
             )
 
             ai_diag = generate_unified_comment(
@@ -775,7 +811,7 @@ with st.container(border=True):
             )
             st.info(ai_diag.replace("<br>", "\n\n"))
 
-# [기존 UI] 시장 신호등 및 전 종목 스크리닝
+# [시장 신호등 및 전 종목 스크리닝]
 regime_status, regime_desc, regime_level, idx_returns = get_market_regime(is_korea)
 
 if regime_level == "success":
@@ -785,8 +821,8 @@ elif regime_level == "warning":
 else:
     st.error(f"**🚦 시장 신호등: {regime_status}** — {regime_desc}")
 
-state_key = "pro4_df_kr" if is_korea else "pro4_df_us"
-time_key = "pro4_time_kr" if is_korea else "pro4_time_us"
+state_key = "pro5_df_kr" if is_korea else "pro5_df_us"
+time_key = "pro5_time_kr" if is_korea else "pro5_time_us"
 
 if scan_btn or state_key not in st.session_state:
     if is_korea:
@@ -817,7 +853,7 @@ if scan_btn or state_key not in st.session_state:
     else:
         with st.status("🇺🇸 미국 주식(S&P 500 · 나스닥 · 다우존스) 전 종목 스캔 중...", expanded=True) as status:
             st.write("1️⃣ 미국 상장 시총 상위 핵심 유니버스 로드 중...")
-            raw_list = get_us_universe_all()
+            raw_list = get_us_universe_all()[:250]
             candidates = [c for c in raw_list if c['marcap_b'] >= min_cap_us]
             st.write(f"2️⃣ 시총 ${min_cap_us}B 이상 {len(candidates)}개 미국 대표주 1년 차트·실적 분석 중 (약 25~35초 소요)...")
 

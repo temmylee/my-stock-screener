@@ -38,11 +38,10 @@ with st.sidebar:
     * **📊 스탠 와인스타인:** 30주(150일) 이동평균선 우상향 전환 및 돌파(2단계 상승 초입), 거래량 150%↑
     """)
 
-# 1. 개별 종목 차트 + 재무 데이터 수집 함수
+# 1. 개별 종목 차트 + 재무 + 업종 데이터 수집 함수
 def fetch_stock_profile(row_dict, one_year_ago):
     ticker = str(row_dict['Code']).zfill(6)
     name = row_dict['Name']
-    sector = row_dict.get('Dept') or row_dict.get('Sector') or '기타'
     marcap_uk = int(row_dict['Marcap'] // 100_000_000)
     amount_uk = int(row_dict['Amount'] // 100_000_000)
 
@@ -70,8 +69,8 @@ def fetch_stock_profile(row_dict, one_year_ago):
 
         # 이동평균선 계산
         ma50 = close.rolling(50).mean().iloc[-1]
-        ma150 = close.rolling(150).mean().iloc[-1]          # 스탠 와인스타인 30주선(약 150일선)
-        ma150_1m_ago = close.rolling(150).mean().iloc[-21]  # 1개월 전 150일선
+        ma150 = close.rolling(150).mean().iloc[-1]
+        ma150_1m_ago = close.rolling(150).mean().iloc[-21]
         ma200 = close.rolling(200).mean().iloc[-1]
         ma200_1m_ago = close.rolling(200).mean().iloc[-21]
 
@@ -84,10 +83,7 @@ def fetch_stock_profile(row_dict, one_year_ago):
             (curr_price >= low_52w * 1.30) and (curr_price >= high_52w * 0.75)
         )
 
-        # 스탠 와인스타인 2단계 진입(Stage 2 Breakout) 검증
-        # 1) 현재가가 30주선(150일선) 위에서 0% ~ +12% 이내 안착/돌파 중 (초기 돌파 구간)
-        # 2) 30주선(150일선)이 1개월 전보다 상승 전환 중
-        # 3) 전일 대비 주가 상승 및 거래량 150% 이상 동반
+        # 스탠 와인스타인 2단계 진입 검증
         diff_ma150 = ((curr_price - ma150) / ma150) * 100
         pass_weinstein = (
             (0.0 <= diff_ma150 <= 12.0) and
@@ -96,8 +92,21 @@ def fetch_stock_profile(row_dict, one_year_ago):
             (vol_ratio >= 150)
         )
 
-        # 네이버 금융 재무제표 수집
+        # 네이버 금융 기본정보(업종) 및 재무제표 수집
         headers = {'User-Agent': 'Mozilla/5.0'}
+        
+        # 업종명 추출 (nan 방지)
+        sector = "일반"
+        try:
+            basic_url = f"https://m.stock.naver.com/api/stock/{ticker}/basic"
+            basic_res = requests.get(basic_url, headers=headers, timeout=3).json()
+            if basic_res.get('industryCodeName'):
+                sector = basic_res['industryCodeName']
+            elif basic_res.get('stockExchangeType', {}).get('name'):
+                sector = basic_res['stockExchangeType']['name']
+        except Exception:
+            pass
+
         url = f"https://m.stock.naver.com/api/stock/{ticker}/finance/annual"
         res = requests.get(url, headers=headers, timeout=4).json()
         rows = res['financeInfo']['rowList']
@@ -179,7 +188,7 @@ def format_marcap(uk):
         return f"{uk / 10000:.1f}조원"
     return f"{uk:,}억원"
 
-# 4. 결과 테이블 출력 함수 (순위 셀 중앙 정렬 적용)
+# 4. 결과 테이블 출력 함수 (들여쓰기 제거로 HTML 정상 렌더링)
 def render_master_table(title_text, subtitle, df_sub, sort_col, high_col_name, status_tag=False):
     st.subheader(f"{title_text} ({len(df_sub)}개)")
     st.caption(subtitle)
@@ -211,68 +220,41 @@ def render_master_table(title_text, subtitle, df_sub, sort_col, high_col_name, s
                 "핵심 포인트 및 유의사항": comment
             })
 
-    result_table = pd.DataFrame(table_rows)
-
-    # HTML 테이블로 변환하여 '순위' 열을 완벽하게 중앙 정렬(text-align: center) 처리
-    html_table = """
-    <style>
-        .charles-table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 14px;
-            margin-top: 8px;
-            margin-bottom: 16px;
-        }
-        .charles-table th {
-            background-color: rgba(128, 128, 128, 0.15);
-            padding: 10px 8px;
-            border-bottom: 2px solid rgba(128, 128, 128, 0.3);
-            font-weight: 700;
-            text-align: left;
-            white-space: nowrap;
-        }
-        .charles-table th.center-col, .charles-table td.center-col {
-            text-align: center !important;
-        }
-        .charles-table td {
-            padding: 10px 8px;
-            border-bottom: 1px solid rgba(128, 128, 128, 0.2);
-            vertical-align: middle;
-        }
-        .charles-table tr:hover {
-            background-color: rgba(128, 128, 128, 0.08);
-        }
-    </style>
-    <table class="charles-table">
-        <thead>
-            <tr>
-                <th class="center-col" style="width: 55px;">순위</th>
-                <th style="width: 200px;">종목명 (업종)</th>
-                <th style="width: 105px;">시가총액</th>
-                <th style="width: 105px;">종가</th>
-                <th style="width: 115px;">이전 최고가 대비</th>
-                <th style="width: 105px;">거래대금</th>
-                <th>핵심 포인트 및 유의사항</th>
-            </tr>
-        </thead>
-        <tbody>
-    """
+    # 줄 앞에 공백이 없도록 한 줄씩 조립 (Markdown 코드블록 오인 방지)
+    html_parts = [
+        '<style>',
+        '.charles-table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 10px 0 20px 0; }',
+        '.charles-table th { background-color: rgba(128,128,128,0.15); padding: 10px 8px; border-bottom: 2px solid rgba(128,128,128,0.3); font-weight: 700; text-align: left; white-space: nowrap; }',
+        '.charles-table th.center-col, .charles-table td.center-col { text-align: center !important; }',
+        '.charles-table td { padding: 10px 8px; border-bottom: 1px solid rgba(128,128,128,0.2); vertical-align: middle; }',
+        '.charles-table tr:hover { background-color: rgba(128,128,128,0.08); }',
+        '</style>',
+        '<table class="charles-table"><thead><tr>',
+        '<th class="center-col" style="width:55px;">순위</th>',
+        '<th style="width:210px;">종목명 (업종)</th>',
+        '<th style="width:105px;">시가총액</th>',
+        '<th style="width:105px;">종가</th>',
+        '<th style="width:115px;">이전 최고가 대비</th>',
+        '<th style="width:105px;">거래대금</th>',
+        '<th>핵심 포인트 및 유의사항</th>',
+        '</tr></thead><tbody>'
+    ]
 
     for r in table_rows:
-        html_table += f"""
-            <tr>
-                <td class="center-col"><b>{r['순위']}</b></td>
-                <td><b>{r['종목명 (업종)']}</b></td>
-                <td>{r['시가총액']}</td>
-                <td>{r['종가']}</td>
-                <td>{r['이전 최고가 대비']}</td>
-                <td>{r['거래대금']}</td>
-                <td>{r['핵심 포인트 및 유의사항']}</td>
-            </tr>
-        """
+        html_parts.append(
+            f'<tr>'
+            f'<td class="center-col"><b>{r["순위"]}</b></td>'
+            f'<td><b>{r["종목명 (업종)"]}</b></td>'
+            f'<td>{r["시가총액"]}</td>'
+            f'<td>{r["종가"]}</td>'
+            f'<td>{r["이전 최고가 대비"]}</td>'
+            f'<td>{r["거래대금"]}</td>'
+            f'<td>{r["핵심 포인트 및 유의사항"]}</td>'
+            f'</tr>'
+        )
 
-    html_table += "</tbody></table>"
-    st.markdown(html_table, unsafe_allow_html=True)
+    html_parts.append('</tbody></table>')
+    st.markdown("".join(html_parts), unsafe_allow_html=True)
 
 # 메인 실행 로직
 if scan_btn or "scanned_df" not in st.session_state:
@@ -286,7 +268,7 @@ if scan_btn or "scanned_df" not in st.session_state:
             (df_all['Marcap'] >= min_cap * 100_000_000) &
             (df_all['Amount'] >= min_amount * 100_000_000)
         ]
-        st.write(f"2️⃣ 유동성 통과 {len(df_pool)}개 종목 차트·재무 동시 수집 중 (약 30~40초 소요)...")
+        st.write(f"2️⃣ 유동성 통과 {len(df_pool)}개 종목 차트·재무·업종 동시 수집 중 (약 30~40초 소요)...")
 
         one_year_ago = (datetime.now() - timedelta(days=370)).strftime("%Y-%m-%d")
         records = df_pool.to_dict('records')
@@ -401,7 +383,7 @@ if not df_master.empty:
             df_livermore, "거래대금_억", "6개월최고가대비"
         )
 
-    # [탭 6] 스탠 와인스타인 (전설적인 차티스트)
+    # [탭 6] 스탠 와인스타인 (차티스트)
     with tab_weinstein:
         df_weinstein = df_master[df_master['와인스타인통과'] == True]
         render_master_table(

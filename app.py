@@ -13,9 +13,10 @@ from concurrent.futures import ThreadPoolExecutor
 # 페이지 기본 설정
 st.set_page_config(page_title="Charles_투자대가 스크리닝 PRO", page_icon="📈", layout="wide")
 
-# 전역 스타일: 개별 진단 metric 숫자 크기 축소(잘림 방지) & 전체 가독성 개선
+# 전역 스타일: 구역 분리 카드, 대형 탭 버튼, metric 크기 최적화
 st.markdown("""
 <style>
+/* 개별 진단 metric 숫자 크기 축소(잘림 방지) */
 [data-testid="stMetricValue"] {
     font-size: 1.45rem !important;
     line-height: 1.2 !important;
@@ -25,6 +26,74 @@ st.markdown("""
 }
 [data-testid="stMetricDelta"] {
     font-size: 0.78rem !important;
+}
+
+/* [핵심 개선] 대가별 탭 메뉴 글씨 확대 및 버튼형 디자인 */
+.stTabs [data-baseweb="tab-list"] {
+    gap: 8px !important;
+    background-color: rgba(128, 128, 128, 0.12) !important;
+    padding: 10px 12px !important;
+    border-radius: 12px !important;
+    border: 1px solid rgba(128, 128, 128, 0.25) !important;
+    margin-bottom: 14px !important;
+    flex-wrap: wrap !important;
+}
+.stTabs [data-baseweb="tab"] {
+    height: auto !important;
+    padding: 12px 18px !important;
+    border-radius: 8px !important;
+    background-color: rgba(128, 128, 128, 0.15) !important;
+    border: 1px solid rgba(128, 128, 128, 0.25) !important;
+    transition: all 0.2s ease !important;
+}
+.stTabs [data-baseweb="tab"] p {
+    font-size: 17.5px !important;
+    font-weight: 700 !important;
+    margin: 0 !important;
+}
+.stTabs [aria-selected="true"] {
+    background-color: rgba(255, 75, 75, 0.18) !important;
+    border: 2px solid #ff4b4b !important;
+}
+.stTabs [aria-selected="true"] p {
+    color: #ff4b4b !important;
+    font-weight: 800 !important;
+}
+.stTabs [data-baseweb="tab-highlight"] {
+    display: none !important;
+}
+.stTabs [data-baseweb="tab-border"] {
+    display: none !important;
+}
+
+/* 구역 구분 헤더 배지 스타일 */
+.section-header-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    border-left: 5px solid #ff4b4b;
+    background: rgba(128, 128, 128, 0.12);
+    border-radius: 0 8px 8px 0;
+    margin: 6px 0 12px 0;
+}
+.section-badge {
+    background-color: #ff4b4b;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 800;
+    padding: 3px 9px;
+    border-radius: 5px;
+    letter-spacing: 0.5px;
+}
+.section-title-text {
+    font-size: 19px;
+    font-weight: 800;
+}
+.section-sub-text {
+    font-size: 13.5px;
+    color: #999;
+    margin-left: auto;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -213,7 +282,6 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
 # =====================================================================
 @st.cache_data(ttl=21600, show_spinner=False)
 def get_kr_stock_list():
-    # 1순위: FinanceDataReader KRX 전체 목록
     try:
         df_all = fdr.StockListing('KRX')
         if df_all is not None and not df_all.empty:
@@ -223,7 +291,6 @@ def get_kr_stock_list():
     except Exception:
         pass
 
-    # 2순위 백업: 네이버 금융 모바일 시가총액 순위 API (KOSPI + KOSDAQ 전 종목 수집)
     headers = {'User-Agent': 'Mozilla/5.0'}
     records = []
     for market in ['KOSPI', 'KOSDAQ']:
@@ -239,9 +306,7 @@ def get_kr_stock_list():
                     if not code.isdigit() or len(code) != 6:
                         continue
                     name = str(s.get('stockName', '')).strip()
-                    # 네이버 marketValue는 억원 단위 문자열 (예: "3,450,120") -> 원 단위로 통일
                     mcap_uk = float(str(s.get('marketValue', '0')).replace(',', '').strip() or 0)
-                    # 네이버 accumulatedTradingValue는 백만원 단위 문자열 -> 원 단위로 통일
                     amt_mil = float(str(s.get('accumulatedTradingValue', '0')).replace(',', '').strip() or 0)
                     records.append({
                         'Code': code,
@@ -318,7 +383,7 @@ def get_us_universe_all():
 
 @st.cache_data(ttl=21600, show_spinner=False)
 def get_autocomplete_options():
-    options = ["🔍 종목명 또는 티커를 입력하세요 (예: 삼성전자, 레인보우로보틱스, NVDA, AAPL)"]
+    options = ["🔍 클릭 후 종목명 또는 티커를 입력하세요 (예: 삼성전자, 레인보우로보틱스, NVDA, AAPL)"]
     try:
         df_kr = get_kr_stock_list()
         for _, r in df_kr.iterrows():
@@ -841,8 +906,41 @@ def render_unified_table(title_text, subtitle, df_sub, sort_col, high_col_name, 
     st.markdown("".join(html_parts), unsafe_allow_html=True)
 
 # =====================================================================
-# 9. 메인 실행부 (자동완성 검색창 + 시장 신호등 + 전체 스크리닝 탭)
+# 9. 메인 실행부 (3개 구역 명확 분리: ① 시장신호등 / ② 개별종목진단 / ③ 대가스크리닝)
 # =====================================================================
+
+# ---------------------------------------------------------------------
+# [구역 1] 오늘의 시장 신호등 (단독 독립 영역)
+# ---------------------------------------------------------------------
+st.markdown("""
+<div class="section-header-box" style="border-left-color: #f59e0b;">
+    <span class="section-badge" style="background-color:#f59e0b; color:#000;">STEP 1</span>
+    <span class="section-title-text">🚦 오늘의 시장 신호등 (지수 추세 및 매수 환경 진단)</span>
+    <span class="section-sub-text">개별 종목 및 대가 스크리닝에 앞서 전체 시장 장세를 먼저 판별합니다</span>
+</div>
+""", unsafe_allow_html=True)
+
+regime_status, regime_desc, regime_level, idx_returns = get_market_regime(is_korea)
+
+if regime_level == "success":
+    st.success(f"**{regime_status}** — {regime_desc}")
+elif regime_level == "warning":
+    st.warning(f"**{regime_status}** — {regime_desc}")
+else:
+    st.error(f"**{regime_status}** — {regime_desc}")
+
+st.markdown("<div style='height: 14px;'></div>", unsafe_allow_html=True)
+
+# ---------------------------------------------------------------------
+# [구역 2] 개별 종목 정밀 진단 (독립 섹션 카드)
+# ---------------------------------------------------------------------
+st.markdown("""
+<div class="section-header-box" style="border-left-color: #3b82f6;">
+    <span class="section-badge" style="background-color:#3b82f6;">STEP 2</span>
+    <span class="section-title-text">🔍 개별 종목 정밀 진단 (한국 · 미국 통합 자동완성 검색)</span>
+    <span class="section-sub-text">관심 종목 1개를 직접 검색해 RS · VCP · 5대 대가 통과 여부를 즉시 확인합니다</span>
+</div>
+""", unsafe_allow_html=True)
 
 with st.container(border=True):
     autocomplete_list = get_autocomplete_options()
@@ -955,15 +1053,20 @@ with st.container(border=True):
             )
             st.info(ai_diag.replace("<br>", "\n\n"))
 
-# [시장 신호등 및 전 종목 스크리닝]
-regime_status, regime_desc, regime_level, idx_returns = get_market_regime(is_korea)
+st.markdown("<hr style='border: 1.5px solid rgba(128,128,128,0.3); margin: 24px 0 20px 0;'>", unsafe_allow_html=True)
 
-if regime_level == "success":
-    st.success(f"**🚦 시장 신호등: {regime_status}** — {regime_desc}")
-elif regime_level == "warning":
-    st.warning(f"**🚦 시장 신호등: {regime_status}** — {regime_desc}")
-else:
-    st.error(f"**🚦 시장 신호등: {regime_status}** — {regime_desc}")
+# ---------------------------------------------------------------------
+# [구역 3] 5대 투자 대가별 종목 스크리닝 (독립 구역 + 대형 버튼형 탭)
+# ---------------------------------------------------------------------
+market_label = "🇰🇷 한국 시장 (KOSPI·KOSDAQ)" if is_korea else "🇺🇸 미국 시장 (S&P 500·NASDAQ·DOW)"
+
+st.markdown(f"""
+<div class="section-header-box" style="border-left-color: #ff4b4b;">
+    <span class="section-badge">STEP 3</span>
+    <span class="section-title-text">🏆 투자 대가별 추천 종목 스크리닝 — {market_label}</span>
+    <span class="section-sub-text">아래 6개 대가별 전략 버튼을 눌러 포착된 종목을 확인하세요</span>
+</div>
+""", unsafe_allow_html=True)
 
 state_key = "pro7_df_kr" if is_korea else "pro7_df_us"
 time_key = "pro7_time_kr" if is_korea else "pro7_time_us"
@@ -1018,9 +1121,15 @@ if scan_btn or state_key not in st.session_state:
 
 df_active = st.session_state.get(state_key, pd.DataFrame())
 
-market_label = "🇰🇷 한국 시장 (KOSPI·KOSDAQ)" if is_korea else "🇺🇸 미국 시장 (S&P 500·NASDAQ·DOW)"
 vcp_cnt = int(df_active['VCP포착'].sum()) if (not df_active.empty and 'VCP포착' in df_active.columns) else 0
-st.markdown(f"**선택 시장:** {market_label} | **기준 일시:** {st.session_state.get(time_key, '-')} | **1차 상승추세 통과:** {len(df_active)}개 (🔥 VCP 변동성 축소 포착: <span style='color:{COLOR_RED};font-weight:bold;'>{vcp_cnt}개</span>)", unsafe_allow_html=True)
+st.markdown(
+    f"<div style='font-size:15px; margin-bottom:10px;'>"
+    f"<b>기준 일시:</b> {st.session_state.get(time_key, '-')} &nbsp;|&nbsp; "
+    f"<b>1차 상승추세 통과:</b> {len(df_active)}개 &nbsp;|&nbsp; "
+    f"<b>🔥 VCP 변동성 축소 포착:</b> <span style='color:{COLOR_RED};font-weight:bold;'>{vcp_cnt}개</span>"
+    f"</div>",
+    unsafe_allow_html=True
+)
 
 tab_all, tab_oneil, tab_lynch, tab_buffett, tab_livermore, tab_weinstein = st.tabs([
     "🏆 4단계 통합 (오닐→린치→미너비니→리버모어)",

@@ -15,10 +15,9 @@ from concurrent.futures import ThreadPoolExecutor
 # =====================================================================
 st.set_page_config(page_title="ALPHA MATRIX | Global Quant & Guru Terminal", page_icon="⚡", layout="wide")
 
-COLOR_RED = "#ff4b4b"    # 상승 · 강세 · 포착 · 통과
+COLOR_RED = "#ff4b4b"    # 상승 · 강세 · 포착 · 통과 (국내 HTS 양봉색)
 COLOR_GREEN = "#22c55e"  # 보통 · 중립
-COLOR_BLUE = "#3b82f6"   # 하락 · 약세 · 미포착 · 미달
-COLOR_GOLD = "#f59e0b"   # 강조 · 프리셋
+COLOR_BLUE = "#3b82f6"   # 하락 · 약세 · 미포착 · 미달 (국내 HTS 음봉색)
 
 st.markdown("""
 <style>
@@ -64,7 +63,7 @@ st.markdown("""
     padding: 10px 12px;
     border: 1.5px solid rgba(140, 140, 140, 0.28);
     background: rgba(128, 128, 128, 0.08);
-    margin-bottom: 6px;
+    margin-top: 4px;
     transition: all 0.15s ease;
 }
 .guru-card-active {
@@ -76,15 +75,10 @@ st.markdown("""
     font-weight: 700;
     color: #aaa;
 }
-.guru-name {
-    font-size: 15.5px;
-    font-weight: 800;
-    margin: 2px 0;
-}
 .guru-rule {
     font-size: 11.5px;
     color: #999;
-    margin-bottom: 6px;
+    margin: 3px 0 6px 0;
 }
 .guru-count {
     font-size: 20px;
@@ -118,10 +112,10 @@ st.markdown("""
 
 /* 버튼 텍스트 컴팩트화 */
 div.stButton > button {
-    font-size: 13.5px !important;
+    font-size: 13px !important;
     font-weight: 700 !important;
-    padding: 6px 10px !important;
-    border-radius: 8px !important;
+    padding: 6px 8px !important;
+    border-radius: 7px !important;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -182,15 +176,15 @@ with st.sidebar:
     )
     st.markdown("---")
     st.markdown("""
-    **📌 색상 & 뱃지 범례**
-    * **시장 국면:** <span style='color:#ff4b4b;font-weight:bold;'>상승</span> / <span style='color:#22c55e;font-weight:bold;'>중립</span> / <span style='color:#3b82f6;font-weight:bold;'>하락</span>
+    **📌 국내 티커 색상 & 뱃지 기준**
+    * **시장 국면:** <span style='color:#ff4b4b;font-weight:bold;'>▲ 상승</span> / <span style='color:#22c55e;font-weight:bold;'>■ 중립</span> / <span style='color:#3b82f6;font-weight:bold;'>▼ 하락</span>
     * **RS 상대강도:** <span style='color:#ff4b4b;font-weight:bold;'>80↑ 강세</span> / <span style='color:#22c55e;font-weight:bold;'>50~79 보통</span> / <span style='color:#3b82f6;font-weight:bold;'>50↓ 약세</span>
     * **VCP 수축:** <span style='color:#ff4b4b;font-weight:bold;'>포착</span> / <span style='color:#3b82f6;font-weight:bold;'>미포착</span>
     * **매트릭스:** `[오]`오닐 `[린]`린치 `[버]`버핏 `[미]`미너비니 `[리]`리버모어 `[와]`와인스타인
     """, unsafe_allow_html=True)
 
 # =====================================================================
-# 1. [MARKET REGIME] 지수 추세 & 권장 주식비중 분석
+# 1. [MARKET REGIME] 지수 추세 & 권장 주식비중 분석 (국내 색상 100% 통일)
 # =====================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_market_regime(is_kr):
@@ -213,20 +207,21 @@ def get_market_regime(is_kr):
         ret_6m = ((curr - float(close.iloc[-126])) / float(close.iloc[-126])) * 100
         ret_12m = ((curr - float(close.iloc[0])) / float(close.iloc[0])) * 100
 
+        # 이모지(🔻) 대신 텍스트 기호(▲, ■, ▼) 사용으로 색상 불일치 원천 차단
         if curr > ma50 and ma50 > ma200:
-            title = "🔺 상승 국면 (BULL REGIME)"
+            title = "▲ 상승 국면 (BULL REGIME)"
             alloc = "권장 주식비중 80~100%"
             desc = f"{idx_name} {curr:,.1f} — 50일선({ma50:,.1f})·200일선({ma200:,.1f}) 정배열 상회. 주도주 돌파 매수 적극 유효."
             color = COLOR_RED
             bg = "rgba(255, 75, 75, 0.14)"
         elif curr > ma200:
-            title = "🟢 중립·혼조 국면 (NEUTRAL REGIME)"
+            title = "■ 중립·혼조 국면 (NEUTRAL REGIME)"
             alloc = "권장 주식비중 50~70%"
             desc = f"{idx_name} {curr:,.1f} — 200일선({ma200:,.1f}) 지지, 50일선({ma50:,.1f}) 매물 소화 구간. VCP 수축 및 RS 80↑ 종목 압축 접근."
             color = COLOR_GREEN
             bg = "rgba(34, 197, 94, 0.14)"
         else:
-            title = "🔻 하락·방어 국면 (BEAR REGIME)"
+            title = "▼ 하락·방어 국면 (BEAR REGIME)"
             alloc = "권장 주식비중 20~40% (현금 확보)"
             desc = f"{idx_name} {curr:,.1f} — 장기 200일선({ma200:,.1f}) 하회 중. 무리한 추격 돌파 자제 및 손절가 엄수 필요."
             color = COLOR_BLUE
@@ -234,10 +229,10 @@ def get_market_regime(is_kr):
 
         return title, alloc, desc, color, bg, (ret_3m, ret_6m, ret_12m)
     except Exception:
-        return "🟢 시장 국면 확인 중", "비중 중립", "지수 추세 데이터 로드 중", COLOR_GREEN, "rgba(34, 197, 94, 0.12)", (0.0, 0.0, 0.0)
+        return "■ 시장 국면 확인 중", "비중 중립", "지수 추세 데이터 로드 중", COLOR_GREEN, "rgba(34, 197, 94, 0.12)", (0.0, 0.0, 0.0)
 
 # =====================================================================
-# 2. 공통 기술적 지표 & 매매 손익비(진입·손절·목표·손익비) 계산
+# 2. 공통 기술적 지표 & 매매 손익비 계산
 # =====================================================================
 def calc_technical_metrics(close, high, low, volume, idx_returns):
     if len(close) < 200:
@@ -267,14 +262,12 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
     is_uptrend = (curr_price > ma50) and (ma50 >= ma150)
     is_above_200 = (curr_price > ma200)
 
-    # 마크 미너비니 2단계 상승추세
     pass_minervini = (
         (curr_price > ma150) and (curr_price > ma200) and
         (ma150 > ma200) and (ma200 > ma200_1m_ago) and
         (curr_price >= low_52w * 1.30) and (curr_price >= high_52w * 0.75)
     )
 
-    # 스탠 와인스타인 2단계 진입
     diff_ma150 = ((curr_price - ma150) / ma150) * 100
     pass_weinstein = (
         (0.0 <= diff_ma150 <= 12.0) and
@@ -283,20 +276,17 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
         (vol_ratio >= 130)
     )
 
-    # VCP (변동성 축소 패턴)
     daily_range_pct = ((high - low) / close) * 100
     recent_10d_vol = float(daily_range_pct.iloc[-11:-1].mean())
     prev_30d_vol = float(daily_range_pct.iloc[-41:-11].mean())
     is_vcp = (prev_30d_vol > 0) and (recent_10d_vol <= prev_30d_vol * 0.75)
 
-    # 상대강도 (RS)
     r3 = ((curr_price - float(close.iloc[-63])) / float(close.iloc[-63])) * 100 - idx_returns[0]
     r6 = ((curr_price - float(close.iloc[-126])) / float(close.iloc[-126])) * 100 - idx_returns[1]
     r12 = ((curr_price - float(close.iloc[0])) / float(close.iloc[0])) * 100 - idx_returns[2]
     rs_raw = (r3 * 0.4) + (r6 * 0.3) + (r12 * 0.3)
     rs_est_score = int(np.clip(50 + rs_raw * 0.8, 1, 99))
 
-    # 매매 시나리오: 손절가(-7% vs 20일선), 1차 목표가(52주 고점 vs +15%), 손익비(R/R)
     stop_7pct = curr_price * 0.93
     stop_loss = max(stop_7pct, ma20) if (ma20 < curr_price and ma20 >= curr_price * 0.91) else stop_7pct
     risk_pct = abs(((stop_loss - curr_price) / curr_price) * 100)
@@ -329,7 +319,6 @@ def calc_technical_metrics(close, high, low, volume, idx_returns):
 # 3. [한국·미국] 종목 목록 및 보통주 판별 로직
 # =====================================================================
 def is_common_stock_kr(code, name):
-    # 우선주(코드 끝자리 0이 아님), 스팩, ETF/ETN, 리츠 제외
     if not str(code).endswith('0'):
         return False
     exclude_keywords = ['스팩', 'SPAC', '리츠', 'REIT', 'ETF', 'ETN', '인버스', '레버리지', '선물', '채권']
@@ -470,7 +459,6 @@ def get_autocomplete_options():
 # 4. [한국 주식] 차트 · 재무 · 수급 수집 함수
 # =====================================================================
 def fetch_kr_supply_status(ticker):
-    # 최근 3거래일 외국인·기관 순매수 집계
     try:
         headers = {'User-Agent': 'Mozilla/5.0'}
         trend_res = requests.get(f"https://m.stock.naver.com/api/stock/{ticker}/trend", headers=headers, timeout=3).json()
@@ -564,6 +552,7 @@ def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
             '수급유입': supply_positive,
             '시가총액_정렬': marcap_uk,
             '시가총액_표시': marcap_str,
+            '종가_정렬': curr_p,
             '종가_표시': f"{curr_p:,}원",
             '손절가_단독': f"{stop_p:,}원",
             '손절폭': tech['stop_pct'],
@@ -773,7 +762,6 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
     else:
         mcap_str = "집계중"
 
-    # 미국 주식 수급 대용 지표: 거래량 급증(130%↑) 및 RS 75↑ 시 기관 매집 판정
     inst_inflow = (tech['vol_ratio'] >= 130 and tech['rs_est'] >= 75)
     supply_label = "기관 거래량 급증" if inst_inflow else "거래량 보통"
 
@@ -787,6 +775,7 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
         '수급유입': inst_inflow,
         '시가총액_정렬': mcap_b,
         '시가총액_표시': mcap_str,
+        '종가_정렬': round(tech['curr_price'], 2),
         '종가_표시': f"${tech['curr_price']:,.2f}",
         '손절가_단독': f"${tech['stop_loss']:,.2f}",
         '손절폭': tech['stop_pct'],
@@ -814,7 +803,7 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
     }
 
 # =====================================================================
-# 6. 6대 투자 대가 판정 컬럼 일괄 계산 함수 (엄격 기준 vs 임박 포함 기준)
+# 6. 6대 투자 대가 판정 컬럼 일괄 계산 함수
 # =====================================================================
 def evaluate_guru_flags(df, is_kr, include_near=False):
     if df.empty:
@@ -927,7 +916,7 @@ def diagnose_from_selection(selected_label):
 # =====================================================================
 
 # ---------------------------------------------------------------------
-# [STEP 1] MARKET REGIME (시장 국면 & 권장 주식비중)
+# [STEP 1] MARKET REGIME (시장 국면 & 권장 주식비중 — 국내 색상 통일)
 # ---------------------------------------------------------------------
 reg_title, reg_alloc, reg_desc, reg_color, reg_bg, idx_returns = get_market_regime(is_korea)
 
@@ -936,7 +925,7 @@ with st.container(border=True):
     <div class="am-header">
         <span class="am-badge" style="background-color:{reg_color};">MARKET REGIME</span>
         <span class="am-title">🧭 시장 국면 및 권장 자산배분</span>
-        <span class="am-sub">상승=붉은색 · 중립=초록색 · 하락=파란색</span>
+        <span class="am-sub">국내 티커 색상 기준: 상승=붉은색 · 중립=초록색 · 하락=파란색</span>
     </div>
     <div style="background:{reg_bg}; border-left: 5px solid {reg_color}; padding: 11px 16px; border-radius: 8px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
         <div style="font-size:15.5px;">
@@ -949,7 +938,7 @@ with st.container(border=True):
     """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------
-# [STEP 2] DEEP X-RAY (개별 종목 정밀 X-레이 & 매매 손익비 산출)
+# [STEP 2] DEEP X-RAY (개별 종목 정밀 진단 & 매매 손익비 산출)
 # ---------------------------------------------------------------------
 with st.container(border=True):
     st.markdown("""
@@ -1114,7 +1103,7 @@ if scan_btn or state_key not in st.session_state:
 df_raw = st.session_state.get(state_key, pd.DataFrame())
 
 # ---------------------------------------------------------------------
-# [STEP 3] GURU MATRIX (주도 섹터 + 자유 조합 + 원클릭 전략 프리셋 + 결과 테이블)
+# [STEP 3] GURU MATRIX — 깔끔하게 정렬된 3단 컨트롤 패널 + 클릭 정렬 테이블
 # ---------------------------------------------------------------------
 market_label = "🇰🇷 한국 (KOSPI·KOSDAQ)" if is_korea else "🇺🇸 미국 (S&P 500·NASDAQ·DOW)"
 
@@ -1130,38 +1119,43 @@ with st.container(border=True):
     if df_raw.empty:
         st.warning("스캔된 종목이 없습니다. 사이드바의 최소 시가총액·거래대금 기준을 낮춘 뒤 새로고침을 눌러주세요.")
     else:
-        # 1) 상단 컨트롤 바: 조합 논리(AND/OR), 돌파임박 포함, 보통주 전용, 수급 유입만
-        ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.4, 1.1, 1.1, 1.2])
-        with ctrl1:
-            logic_mode = st.radio(
-                "조합 방식",
-                ["AND 모두충족", "OR 하나이상"],
-                horizontal=True,
-                label_visibility="collapsed"
-            )
-        with ctrl2:
-            include_near = st.checkbox("🔺 돌파 임박 포함", value=False, help="피벗 돌파 직전(-5% 이내) 후보군까지 확장")
-        with ctrl3:
-            only_common = st.checkbox("🛡️ 보통주 전용", value=True, help="스팩(SPAC)·우선주·ETF/ETN·리츠 제외")
-        with ctrl4:
-            only_supply = st.checkbox("💰 수급 유입만", value=False, help="한국: 외인·기관 순매수 / 미국: 기관 거래량 급증")
+        # [1단 정렬 바] 조합 방식 + 3대 필터 체크박스 + 업종 드롭다운을 1줄 그리드로 가지런히 배치
+        with st.container(border=True):
+            c_l1, c_l2, c_l3, c_l4, c_l5 = st.columns([1.45, 0.95, 0.85, 0.85, 1.3])
+            with c_l1:
+                logic_mode = st.radio(
+                    "조합 논리",
+                    ["AND 모두충족", "OR 하나이상"],
+                    horizontal=True,
+                    label_visibility="collapsed"
+                )
+            with c_l2:
+                include_near = st.checkbox("▲ 돌파 임박 포함", value=False, help="피벗 돌파 직전(-5% 이내) 후보군 확장")
+            with c_l3:
+                only_common = st.checkbox("🛡️ 보통주 전용", value=True, help="스팩·우선주·ETF/ETN·리츠 제외")
+            with c_l4:
+                only_supply = st.checkbox("💰 수급 유입만", value=False, help="한국: 외인·기관 순매수 / 미국: 기관 거래량 급증")
 
-        df_eval = df_raw[df_raw['보통주'] == True].copy() if only_common else df_raw.copy()
-        df_eval = evaluate_guru_flags(df_eval, is_korea, include_near=include_near)
+            df_eval = df_raw[df_raw['보통주'] == True].copy() if only_common else df_raw.copy()
+            df_eval = evaluate_guru_flags(df_eval, is_korea, include_near=include_near)
 
-        # 2) 오늘의 주도 섹터 Top 5 표시 및 섹터 필터
-        active_any_guru = df_eval[df_eval['관왕수'] >= 1]
-        if not active_any_guru.empty:
-            top_sectors = active_any_guru['업종'].value_counts().head(5)
-            sector_badges = " &nbsp; ".join([f"<span style='background:rgba(255,75,75,0.16); color:#ff4b4b; padding:3px 9px; border-radius:6px; font-weight:700;'>🔥 {sec} ({cnt}개)</span>" for sec, cnt in top_sectors.items()])
-            st.markdown(
-                f"<div style='font-size:13.5px; margin: 4px 0 12px 0; display:flex; align-items:center; flex-wrap:wrap; gap:6px;'>"
-                f"<b>📊 오늘의 주도 섹터 TOP 5:</b> &nbsp;{sector_badges}"
-                f"</div>",
-                unsafe_allow_html=True
-            )
+            with c_l5:
+                sector_options = ["전체 업종 (필터 없음)"] + sorted(df_eval['업종'].unique().tolist())
+                sel_sector = st.selectbox("업종 필터", sector_options, index=0, label_visibility="collapsed")
 
-        # 세션 상태에 체크박스 기본값 초기화
+            # 오늘의 주도 섹터 TOP 5 요약 바
+            active_any_guru = df_eval[df_eval['관왕수'] >= 1]
+            if not active_any_guru.empty:
+                top_sectors = active_any_guru['업종'].value_counts().head(5)
+                sector_badges = " ".join([f"<span style='background:rgba(255,75,75,0.16); color:#ff4b4b; padding:2px 8px; border-radius:5px; font-weight:700;'>▲ {sec} ({cnt}개)</span>" for sec, cnt in top_sectors.items()])
+                st.markdown(
+                    f"<div style='font-size:13px; margin-top:4px; display:flex; align-items:center; flex-wrap:wrap; gap:6px;'>"
+                    f"<b>📊 오늘의 주도 섹터 TOP 5:</b> {sector_badges}"
+                    f"</div>",
+                    unsafe_allow_html=True
+                )
+
+        # 세션 상태 초기화
         default_checks = {
             "chk_oneil": True, "chk_lynch": False, "chk_buffett": False,
             "chk_minervini": True, "chk_livermore": False, "chk_weinstein": False
@@ -1170,7 +1164,7 @@ with st.container(border=True):
             if k not in st.session_state:
                 st.session_state[k] = v
 
-        # 3) 원클릭 전략 프리셋 5종 버튼
+        # [2단 정렬 바] 원클릭 전략 프리셋 6종 (균등 6열 정렬)
         cnt_4plus = int((df_eval['관왕수'] >= 4).sum())
         cnt_3plus = int((df_eval['관왕수'] >= 3).sum())
         cnt_breakout = int((df_eval['P_오닐'] & df_eval['P_리버모어']).sum())
@@ -1196,7 +1190,7 @@ with st.container(border=True):
             st.session_state["preset_mode"] = "MOAT"
             st.session_state.update({"chk_oneil": False, "chk_lynch": False, "chk_buffett": True, "chk_minervini": False, "chk_livermore": False, "chk_weinstein": False})
 
-        # 4) 6대 투자 엔진 요약 카드 + 개별 체크박스
+        # [3단 정렬 바] 6대 투자 엔진 카드 (균등 6열 대칭 배치)
         g_cols = st.columns(6)
         guru_specs = [
             ("chk_oneil", "1엔진 · CAN SLIM", "🚀 윌리엄 오닐", "이익성장+25% · 신고가 · RS", int(df_eval['P_오닐'].sum())),
@@ -1221,7 +1215,7 @@ with st.container(border=True):
                 </div>
                 """, unsafe_allow_html=True)
 
-        # 5) 선택된 조합에 따른 최종 종목 필터링
+        # 선택된 조합에 따른 최종 종목 필터링
         preset = st.session_state.get("preset_mode")
         selected_cols = []
         if st.session_state["chk_oneil"]: selected_cols.append("P_오닐")
@@ -1261,33 +1255,73 @@ with st.container(border=True):
             df_filtered = df_filtered[df_filtered['수급유입'] == True]
             filter_desc += " + 💰 수급 유입"
 
-        # 섹터 필터 선택 옵션 추가
-        sector_options = ["전체 업종"] + sorted(df_filtered['업종'].unique().tolist()) if not df_filtered.empty else ["전체 업종"]
-        s_bar1, s_bar2 = st.columns([3.5, 1.2])
-        with s_bar1:
-            st.markdown(
-                f"<div style='font-size:16.5px; font-weight:800; margin-top:8px;'>"
-                f"📊 포착 결과: <span style='color:{COLOR_RED};'>{len(df_filtered)}개</span> 종목 "
-                f"<span style='font-size:13.5px; color:#999; font-weight:500;'>({filter_desc})</span>"
-                f"</div>",
-                unsafe_allow_html=True
-            )
-        with s_bar2:
-            sel_sector = st.selectbox("업종 필터", sector_options, index=0, label_visibility="collapsed")
-
-        if sel_sector != "전체 업종" and not df_filtered.empty:
+        if sel_sector != "전체 업종 (필터 없음)" and not df_filtered.empty:
             df_filtered = df_filtered[df_filtered['업종'] == sel_sector]
+            filter_desc += f" + 업종[{sel_sector}]"
 
-        # 6) 결과 테이블 렌더링 ([오][린][버][미][리][와] 뱃지 + 매매 손익비 + AI 브리핑)
-        if df_filtered.empty:
-            st.info("현재 조건 조합에 해당하는 종목이 없습니다. 상단에서 'OR 하나이상'으로 바꾸거나 '🔺 돌파 임박 포함'을 체크해 보세요.")
-        else:
-            df_filtered['랭킹점수'] = (df_filtered['관왕수'] * 25) + df_filtered['RS_SCORE'] + (df_filtered['VCP포착'].astype(int) * 15)
-            df_top = df_filtered.sort_values(by=['랭킹점수', '거래대금_정렬'], ascending=[False, False]).head(max_rows).reset_index(drop=True)
+        # 결과 카운트 요약 바
+        st.markdown(
+            f"<div style='font-size:16px; font-weight:800; margin: 12px 0 6px 0;'>"
+            f"📊 포착 결과: <span style='color:{COLOR_RED};'>{len(df_filtered)}개</span> 종목 "
+            f"<span style='font-size:13px; color:#999; font-weight:500;'>({filter_desc}) &nbsp;|&nbsp; 아래 항목 헤더를 클릭하면 내림차순🔽 / 오름차순🔼 정렬됩니다</span>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+
+        # -----------------------------------------------------------------
+        # [클릭 정렬 바] 항목 헤더 클릭 시 내림차순(좋은 순) <-> 오름차순 전환
+        # -----------------------------------------------------------------
+        if not df_filtered.empty:
+            df_filtered['종합점수'] = (df_filtered['관왕수'] * 25) + df_filtered['RS_SCORE'] + (df_filtered['VCP포착'].astype(int) * 15)
+            df_filtered['매트릭스_정렬'] = (df_filtered['관왕수'] * 100) + df_filtered['RS_SCORE']
+            df_filtered['RSVCP_정렬'] = df_filtered['RS_SCORE'] + (df_filtered['VCP포착'].astype(int) * 20)
+
+            if "sort_col" not in st.session_state:
+                st.session_state["sort_col"] = "종합점수"
+            if "sort_asc" not in st.session_state:
+                st.session_state["sort_asc"] = False  # 기본값: 좋은 것부터 내림차순
+
+            def toggle_sort(col_key):
+                if st.session_state["sort_col"] == col_key:
+                    st.session_state["sort_asc"] = not st.session_state["sort_asc"]
+                else:
+                    st.session_state["sort_col"] = col_key
+                    st.session_state["sort_asc"] = False  # 새로 누르면 항상 좋은 것부터(내림차순)
+
+            def get_sort_label(base_label, col_key):
+                if st.session_state["sort_col"] == col_key:
+                    arrow = "🔼" if st.session_state["sort_asc"] else "🔽"
+                    return f"{base_label} {arrow}"
+                return f"{base_label} ↕"
+
+            # 테이블 열 비율과 정확히 맞춘 클릭형 정렬 헤더 버튼 바
+            h_cols = st.columns([0.55, 1.9, 1.45, 0.85, 1.05, 1.15, 0.95, 2.5])
+            sort_buttons = [
+                (0, "순위", "종합점수"),
+                (1, "종목(수급순)", "수급유입"),
+                (2, "6대 매트릭스", "매트릭스_정렬"),
+                (3, "RS · VCP", "RSVCP_정렬"),
+                (4, "현재가 · 시총", "시가총액_정렬"),
+                (5, "손절가 · 손익비", "손익비"),
+                (6, "전고점 · 거래량", "6개월최고가대비"),
+            ]
+            for idx_col, lbl, key_col in sort_buttons:
+                with h_cols[idx_col]:
+                    if st.button(get_sort_label(lbl, key_col), key=f"sbtn_{key_col}", use_container_width=True):
+                        toggle_sort(key_col)
+                        st.rerun()
+            with h_cols[7]:
+                st.markdown("<div style='text-align:center; font-size:13.5px; font-weight:800; padding-top:7px; color:#ccc;'>AI 핵심 요약 및 체크 포인트</div>", unsafe_allow_html=True)
+
+            # 선택된 정렬 기준으로 데이터 정렬 실행
+            df_sorted = df_filtered.sort_values(
+                by=[st.session_state["sort_col"], "거래대금_정렬"],
+                ascending=[st.session_state["sort_asc"], False]
+            ).head(max_rows).reset_index(drop=True)
 
             rows_html = []
             with st.spinner("🤖 포착 종목별 매매 손익비 및 AI 핵심 브리핑 생성 중..."):
-                for idx, r in df_top.iterrows():
+                for idx, r in df_sorted.iterrows():
                     brief = generate_briefing(
                         r['시장'], r['종목코드'], r['종목명'], r['업종'],
                         r['수급상태'], r['6개월최고가대비'], r['거래량비율'],
@@ -1295,7 +1329,6 @@ with st.container(border=True):
                         r['ROE'], r['PER'], r['PEG']
                     )
 
-                    # 6대 매트릭스 미니 뱃지
                     b_list = [
                         ("오", r['P_오닐']), ("린", r['P_린치']), ("버", r['P_버핏']),
                         ("미", r['P_미너비니']), ("리", r['P_리버모어']), ("와", r['P_와인스타인'])
@@ -1303,25 +1336,21 @@ with st.container(border=True):
                     badges_str = "".join([f"<span class='{'m-badge-on' if ok else 'm-badge-off'}'>{lbl}</span>" for lbl, ok in b_list])
                     matrix_cell = f"{badges_str}<div style='font-size:12px; color:#aaa; margin-top:3px;'><b>{int(r['관왕수'])}/6 통과</b></div>"
 
-                    # RS & VCP 뱃지
                     rs_c, _ = get_rs_color_and_label(r['RS_SCORE'])
                     vcp_str = f"<span style='color:{COLOR_RED};font-weight:700;'>🔥VCP</span>" if r['VCP포착'] else f"<span style='color:{COLOR_BLUE};'>VCP미포착</span>"
                     rs_vcp_cell = f"<span style='color:{rs_c};font-weight:800;font-size:15.5px;'>RS {r['RS_SCORE']}</span><br><span style='font-size:12.5px;'>{vcp_str}</span>"
 
-                    # 전고점 대비 & 거래량
                     d6 = r['6개월최고가대비']
                     d6_c = COLOR_RED if d6 > 0 else (COLOR_BLUE if d6 < 0 else COLOR_GREEN)
                     d6_s = f"+{d6}%" if d6 > 0 else f"{d6}%"
                     pivot_cell = f"<span style='color:{d6_c};font-weight:700;'>{d6_s}</span><br><span style='font-size:12px;color:#999;'>거래량 {r['거래량비율']}%</span>"
 
-                    # 손절가 & 손익비
                     rr_c = COLOR_RED if r['손익비'] >= 2.0 else (COLOR_GREEN if r['손익비'] >= 1.2 else COLOR_BLUE)
                     plan_cell = (
                         f"<span style='font-size:14px;'>손절 <b style='color:{COLOR_BLUE};'>{r['손절가_단독']}</b></span><br>"
                         f"<span style='font-size:12.5px; color:{rr_c}; font-weight:700;'>손익비 1:{r['손익비']}</span>"
                     )
 
-                    # 수급 뱃지
                     sup_c = COLOR_RED if r['수급유입'] else "#888"
                     sup_tag = f"<span style='font-size:11.5px; color:{sup_c}; font-weight:700;'>[{r['수급상태']}]</span>"
 
@@ -1332,37 +1361,29 @@ with st.container(border=True):
 
                     rows_html.append(
                         f"<tr>"
-                        f"<td class='c-center'><b>{idx + 1}</b></td>"
-                        f"<td class='c-center'>{name_cell}</td>"
-                        f"<td class='c-center'>{matrix_cell}</td>"
-                        f"<td class='c-center'>{rs_vcp_cell}</td>"
-                        f"<td class='c-center'><b>{r['종가_표시']}</b><br><span style='font-size:12px;color:#999;'>시총 {r['시가총액_표시']}</span></td>"
-                        f"<td class='c-center'>{plan_cell}</td>"
-                        f"<td class='c-center'>{pivot_cell}</td>"
-                        f"<td class='c-left'>{brief}</td>"
+                        f"<td class='c-center' style='width:5.2%;'><b>{idx + 1}</b></td>"
+                        f"<td class='c-center' style='width:18.2%;'>{name_cell}</td>"
+                        f"<td class='c-center' style='width:14.0%;'>{matrix_cell}</td>"
+                        f"<td class='c-center' style='width:8.2%;'>{rs_vcp_cell}</td>"
+                        f"<td class='c-center' style='width:10.1%;'><b>{r['종가_표시']}</b><br><span style='font-size:12px;color:#999;'>시총 {r['시가총액_표시']}</span></td>"
+                        f"<td class='c-center' style='width:11.1%;'>{plan_cell}</td>"
+                        f"<td class='c-center' style='width:9.2%;'>{pivot_cell}</td>"
+                        f"<td class='c-left' style='width:24.0%;'>{brief}</td>"
                         f"</tr>"
                     )
 
             table_html = (
                 "<style>"
-                "table.am-table { width: 100%; border-collapse: collapse; font-size: 14.5px; margin-top: 8px; }"
-                "table.am-table thead th { background: rgba(128,128,128,0.18) !important; padding: 11px 6px !important; border-bottom: 2px solid rgba(128,128,128,0.35) !important; text-align: center !important; font-weight: 800 !important; white-space: nowrap; font-size: 14.5px !important; }"
-                "table.am-table tbody td { padding: 11px 8px !important; border-bottom: 1px solid rgba(128,128,128,0.2) !important; vertical-align: middle !important; line-height: 1.45; }"
-                "table.am-table tbody td.c-center { text-align: center !important; white-space: nowrap; }"
-                "table.am-table tbody td.c-left { text-align: left !important; font-size: 14px !important; }"
+                "table.am-table { width: 100%; border-collapse: collapse; font-size: 14.5px; margin-top: 2px; table-layout: fixed; }"
+                "table.am-table tbody td { padding: 11px 6px !important; border-bottom: 1px solid rgba(128,128,128,0.2) !important; vertical-align: middle !important; line-height: 1.45; word-wrap: break-word; }"
+                "table.am-table tbody td.c-center { text-align: center !important; }"
+                "table.am-table tbody td.c-left { text-align: left !important; font-size: 13.8px !important; padding-left: 10px !important; }"
                 "table.am-table tbody tr:hover { background: rgba(128,128,128,0.08); }"
                 "</style>"
-                "<table class='am-table'><thead><tr>"
-                "<th style='width:45px;'>순위</th>"
-                "<th style='width:210px;'>종목 (업종 · 수급)</th>"
-                "<th style='width:165px;'>6대 매트릭스</th>"
-                "<th style='width:85px;'>RS · VCP</th>"
-                "<th style='width:105px;'>현재가 · 시총</th>"
-                "<th style='width:125px;'>손절가 · 손익비</th>"
-                "<th style='width:95px;'>전고점 · 거래량</th>"
-                "<th>AI 핵심 요약 및 체크 포인트</th>"
-                "</tr></thead><tbody>"
+                "<table class='am-table'><tbody>"
                 + "".join(rows_html) +
                 "</tbody></table>"
             )
             st.markdown(table_html, unsafe_allow_html=True)
+        else:
+            st.info("현재 조건 조합에 해당하는 종목이 없습니다. 상단에서 'OR 하나이상'으로 바꾸거나 '▲ 돌파 임박 포함'을 체크해 보세요.")

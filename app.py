@@ -117,14 +117,6 @@ div.stButton > button {
     padding: 6px 8px !important;
     border-radius: 7px !important;
 }
-
-/* [1번 수정] 전략 프리셋 버튼 선택 시 옅은 골드·앰버 하이라이트 */
-div.stButton > button[kind="secondary"].preset-active,
-.preset-btn-wrap button[data-testid="baseButton-primary"] {
-    background-color: rgba(245, 158, 11, 0.22) !important;
-    border: 1.5px solid #f59e0b !important;
-    color: #fbbf24 !important;
-}
 </style>
 """, unsafe_allow_html=True)
 
@@ -491,6 +483,7 @@ def fetch_kr_supply_status(ticker):
 def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
     ticker = str(row_dict['Code']).zfill(6)
     name = row_dict['Name']
+    market_div = str(row_dict.get('Market', 'KOSPI')).strip()
     marcap_uk = int(row_dict['Marcap'] // 100_000_000)
     amount_uk = int(row_dict['Amount'] // 100_000_000)
     is_common = row_dict.get('보통주', is_common_stock_kr(ticker, name))
@@ -502,10 +495,10 @@ def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
             return None
 
         headers = {'User-Agent': 'Mozilla/5.0'}
-        sector = "일반"
+        sector = market_div
         try:
             basic_res = requests.get(f"https://m.stock.naver.com/api/stock/{ticker}/basic", headers=headers, timeout=3).json()
-            sector = basic_res.get('industryCodeName') or basic_res.get('stockExchangeType', {}).get('name') or "일반"
+            sector = basic_res.get('industryCodeName') or market_div
         except Exception:
             pass
 
@@ -551,6 +544,7 @@ def fetch_kr_stock_profile(row_dict, one_year_ago, idx_returns):
 
         return {
             '시장': 'KR',
+            '시장구분': market_div,
             '보통주': is_common,
             '종목코드': ticker,
             '종목명': name,
@@ -761,6 +755,7 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
     mcap_b = fund['marcap_b'] if fund['marcap_b'] else fallback_mcap
     disp_name = item.get('name') if item.get('name') != ticker else fund['name']
     disp_sector = item.get('sector') if item.get('sector') != 'US Equity' else fund['sector']
+    exchange_div = item.get('exchange', 'US')
 
     if mcap_b >= 1000:
         mcap_str = f"${mcap_b / 1000:.2f}T"
@@ -774,6 +769,7 @@ def process_single_us_stock(item, min_amt_m, idx_returns, bypass_filter=False):
 
     return {
         '시장': 'US',
+        '시장구분': exchange_div,
         '보통주': item.get('is_common', True),
         '종목코드': ticker,
         '종목명': disp_name,
@@ -923,7 +919,7 @@ def diagnose_from_selection(selected_label):
 # =====================================================================
 
 # ---------------------------------------------------------------------
-# [STEP 1] MARKET REGIME (시장 국면 & 권장 주식비중 — 국내 색상 통일)
+# [STEP 1] MARKET REGIME
 # ---------------------------------------------------------------------
 reg_title, reg_alloc, reg_desc, reg_color, reg_bg, idx_returns = get_market_regime(is_korea)
 
@@ -945,7 +941,7 @@ with st.container(border=True):
     """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------
-# [STEP 2] DEEP X-RAY (개별 종목 정밀 진단 & 매매 손익비 산출)
+# [STEP 2] DEEP X-RAY
 # ---------------------------------------------------------------------
 with st.container(border=True):
     st.markdown("""
@@ -1110,7 +1106,7 @@ if scan_btn or state_key not in st.session_state:
 df_raw = st.session_state.get(state_key, pd.DataFrame())
 
 # ---------------------------------------------------------------------
-# [STEP 3] GURU MATRIX — 깔끔하게 정렬된 3단 컨트롤 패널 + 클릭 정렬 테이블
+# [STEP 3] GURU MATRIX
 # ---------------------------------------------------------------------
 market_label = "🇰🇷 한국 (KOSPI·KOSDAQ)" if is_korea else "🇺🇸 미국 (S&P 500·NASDAQ·DOW)"
 
@@ -1126,13 +1122,13 @@ with st.container(border=True):
     if df_raw.empty:
         st.warning("스캔된 종목이 없습니다. 사이드바의 최소 시가총액·거래대금 기준을 낮춘 뒤 새로고침을 눌러주세요.")
     else:
-        # [1단 정렬 바] 조합 방식('하나이상') + 필터 체크박스 + 컴팩트 업종 드롭다운
+        # [1단 정렬 바] '모두충족' / '하나이상' + 체크박스 + 전체업종/코스피/코스닥 순서 박스
         with st.container(border=True):
             c_l1, c_l2, c_l3, c_l4, c_l5 = st.columns([1.45, 0.95, 0.85, 0.85, 0.95])
             with c_l1:
                 logic_mode = st.radio(
                     "조합 논리",
-                    ["AND 모두충족", "하나이상"],
+                    ["모두충족", "하나이상"],
                     horizontal=True,
                     label_visibility="collapsed"
                 )
@@ -1146,8 +1142,14 @@ with st.container(border=True):
             df_eval = df_raw[df_raw['보통주'] == True].copy() if only_common else df_raw.copy()
             df_eval = evaluate_guru_flags(df_eval, is_korea, include_near=include_near)
 
+            # [2번 수정] 드롭다운 순서: 전체 업종 -> 코스피 -> 코스닥 -> 세부 업종
             with c_l5:
-                sector_options = ["전체 업종"] + sorted(df_eval['업종'].unique().tolist())
+                if is_korea:
+                    detail_sectors = sorted([s for s in df_eval['업종'].unique().tolist() if s not in ('KOSPI', 'KOSDAQ', '일반')])
+                    sector_options = ["전체 업종", "코스피", "코스닥"] + detail_sectors
+                else:
+                    detail_sectors = sorted([s for s in df_eval['업종'].unique().tolist() if s not in ('NASDAQ', 'NYSE')])
+                    sector_options = ["전체 업종", "NASDAQ", "NYSE"] + detail_sectors
                 sel_sector = st.selectbox("업종 필터", sector_options, index=0, label_visibility="collapsed")
 
             # 오늘의 주도 섹터 TOP 5 요약 바
@@ -1171,7 +1173,7 @@ with st.container(border=True):
             if k not in st.session_state:
                 st.session_state[k] = v
 
-        # [2단 정렬 바] 원클릭 전략 프리셋 6종 (클릭 시 옅은 앰버/골드 컬러 강조)
+        # [2단 정렬 바] 원클릭 전략 프리셋 6종 (클릭 시 옅은 골드 강조 + 하단 대가 체크박스 자동 동기화)
         cnt_4plus = int((df_eval['관왕수'] >= 4).sum())
         cnt_3plus = int((df_eval['관왕수'] >= 3).sum())
         cnt_breakout = int((df_eval['P_오닐'] & df_eval['P_리버모어']).sum())
@@ -1181,7 +1183,6 @@ with st.container(border=True):
 
         curr_preset = st.session_state.get("preset_mode")
 
-        # 선택된 프리셋 버튼만 옅은 골드/앰버 스타일로 칠하는 동적 CSS
         preset_index_map = {"4PLUS": 1, "3PLUS": 2, "BREAKOUT": 3, "VCP_ONLY": 4, "TURN": 5, "MOAT": 6}
         if curr_preset in preset_index_map:
             active_idx = preset_index_map[curr_preset]
@@ -1195,12 +1196,15 @@ with st.container(border=True):
             </style>
             """, unsafe_allow_html=True)
 
+        # [3번 수정] 프리셋 클릭 시 포함된 대가 항목의 체크박스 자동 체크 표시
         p1, p2, p3, p4, p5, p6 = st.columns(6)
         if p1.button(f"👑 그랜드슬램 4관왕+ ({cnt_4plus})", key="pbtn_1", use_container_width=True):
             st.session_state["preset_mode"] = "4PLUS"
+            st.session_state.update({"chk_oneil": True, "chk_lynch": True, "chk_buffett": True, "chk_minervini": True, "chk_livermore": True, "chk_weinstein": True})
             st.rerun()
         if p2.button(f"🔥 3관왕 이상 ({cnt_3plus})", key="pbtn_2", use_container_width=True):
             st.session_state["preset_mode"] = "3PLUS"
+            st.session_state.update({"chk_oneil": True, "chk_lynch": True, "chk_buffett": True, "chk_minervini": True, "chk_livermore": True, "chk_weinstein": True})
             st.rerun()
         if p3.button(f"🚀 주도주 돌파 ({cnt_breakout})", key="pbtn_3", use_container_width=True):
             st.session_state["preset_mode"] = "BREAKOUT"
@@ -1268,12 +1272,12 @@ with st.container(border=True):
             if not selected_cols:
                 df_filtered = df_eval[df_eval['관왕수'] >= 1].copy()
                 filter_desc = "전체 1관왕 이상 포착 종목"
-            elif logic_mode == "AND 모두충족":
+            elif logic_mode == "모두충족":
                 cond = pd.Series(True, index=df_eval.index)
                 for c in selected_cols:
                     cond = cond & (df_eval[c] == True)
                 df_filtered = df_eval[cond].copy()
-                filter_desc = f"선택한 {len(selected_cols)}개 엔진 모두 충족 (AND)"
+                filter_desc = f"선택한 {len(selected_cols)}개 엔진 모두충족"
             else:
                 cond = pd.Series(False, index=df_eval.index)
                 for c in selected_cols:
@@ -1285,9 +1289,17 @@ with st.container(border=True):
             df_filtered = df_filtered[df_filtered['수급유입'] == True]
             filter_desc += " + 💰 수급 유입"
 
+        # 시장구분(코스피/코스닥/NASDAQ/NYSE) 또는 세부 업종 필터 적용
         if sel_sector != "전체 업종" and not df_filtered.empty:
-            df_filtered = df_filtered[df_filtered['업종'] == sel_sector]
-            filter_desc += f" + 업종[{sel_sector}]"
+            if sel_sector == "코스피":
+                df_filtered = df_filtered[df_filtered['시장구분'] == 'KOSPI']
+            elif sel_sector == "코스닥":
+                df_filtered = df_filtered[df_filtered['시장구분'] == 'KOSDAQ']
+            elif sel_sector in ("NASDAQ", "NYSE"):
+                df_filtered = df_filtered[df_filtered['시장구분'] == sel_sector]
+            else:
+                df_filtered = df_filtered[df_filtered['업종'] == sel_sector]
+            filter_desc += f" + [{sel_sector}]"
 
         # 결과 카운트 요약 바
         st.markdown(
@@ -1324,7 +1336,6 @@ with st.container(border=True):
                     return f"{base_label} {arrow}"
                 return f"{base_label} ↕"
 
-            # 테이블 열 비율과 맞춘 클릭형 정렬 헤더 버튼 바 (마지막 열: '투자지표')
             h_cols = st.columns([0.55, 1.95, 1.5, 0.9, 1.1, 1.2, 1.0, 1.8])
             sort_buttons = [
                 (0, "순위", "종합점수"),
@@ -1379,7 +1390,6 @@ with st.container(border=True):
                 else:
                     name_cell = f"<b style='font-size:15.5px;'>{r['종목명']}</b> <span style='font-size:12px;color:#888;'>{r['종목코드']}</span><br><span style='font-size:12px;color:#999;'>{r['업종']}</span> · {sup_tag}"
 
-                # [4번 수정] 마지막 열 '투자지표': PEG, PER, ROE 세 가지만 깔끔하게 표시
                 peg_val = f"{r['PEG']:.2f}" if r['PEG'] < 50 else "N/A"
                 peg_c = COLOR_RED if (0 < r['PEG'] <= 1.0) else (COLOR_GREEN if (0 < r['PEG'] <= 2.0) else "#ccc")
                 per_val = f"{r['PER']:.1f}배" if r['PER'] > 0 else "N/A"

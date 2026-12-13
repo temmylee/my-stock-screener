@@ -13,7 +13,7 @@ import streamlit.components.v1 as components
 # 1. Streamlit 기본 여백 제거 (풀스크린 핀테크 UI)
 # =========================================================
 st.set_page_config(
-    page_title="MASTERSCREEN — 5대 투자 대가 전종목 AI 검증 (v12.0)",
+    page_title="FitValue Investing — 5대 투자 대가 전종목 AI 검증 (v12.5)",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -38,9 +38,10 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # =========================================================
-# 2. 한국 & 미국 검증 보통주 기본 유니버스 (코어위브 CRWV 등 최신 AI주 포함)
+# 2. 한국 & 미국 검증 보통주 확장 유니버스 (AMD 등 주요 종목 대거 포함)
 # =========================================================
 KR_STOCKS = [
+    # (yf_ticker, ticker, name, index, sector, per, pbr, psr, roe, debt, eps_q, eps_y, rev_g, div_y, ocf_ttm)
     ("005850.KS", "005850", "에스엘", "KOSPI", "자동차부품", 7.1, 0.83, 0.42, 12.1, 13.4, -108.8, -2.4, 9.1, 6.1, 3200),
     ("005930.KS", "005930", "삼성전자", "KOSPI", "반도체", 11.4, 1.12, 1.35, 10.8, 26.4, 145.0, 120.0, 22.5, 2.3, 450000),
     ("000660.KS", "000660", "SK하이닉스", "KOSPI", "반도체", 8.9, 1.85, 2.15, 24.5, 58.2, 310.0, 280.0, 68.4, 1.1, 180000),
@@ -50,20 +51,27 @@ KR_STOCKS = [
     ("058470.KQ", "058470", "리노공업", "KOSDAQ", "반도체부품", 21.0, 4.10, 6.80, 21.4, 11.2, 26.5, 24.0, 18.4, 1.6, 1400),
     ("403870.KQ", "403870", "HPSP", "KOSDAQ", "반도체장비", 26.4, 6.80, 7.90, 28.5, 14.8, 32.0, 29.0, 21.0, 0.7, 1100),
     ("222800.KQ", "222800", "심텍", "KOSDAQ", "반도체기판", 15.6, 1.45, 0.68, 11.2, 68.0, 88.0, 62.0, 19.5, 0.9, 1800),
+    ("039030.KQ", "039030", "이오테크닉스", "KOSDAQ", "반도체장비", 28.5, 3.80, 5.20, 14.5, 19.2, 42.0, 35.0, 24.0, 0.4, 850),
     ("267260.KS", "267260", "HD현대일렉트릭", "KOSPI", "전력기기", 18.5, 5.40, 2.80, 33.4, 74.2, 92.0, 84.0, 34.5, 1.2, 5400),
     ("298040.KS", "298040", "효성중공업", "KOSPI", "전력기기", 14.8, 2.15, 0.89, 17.8, 79.0, 74.0, 65.0, 23.8, 1.1, 4100),
     ("010120.KS", "010120", "LS ELECTRIC", "KOSPI", "전력기기", 16.2, 2.40, 1.15, 16.4, 76.5, 41.0, 36.0, 18.9, 1.5, 3800),
     ("001440.KS", "001440", "대한전선", "KOSPI", "전선", 19.4, 1.65, 0.74, 9.8, 62.0, 48.0, 39.0, 16.4, 0.4, 1500),
     ("034020.KS", "034020", "두산에너빌리티", "KOSPI", "원전·에너지", 22.8, 1.75, 0.92, 8.5, 78.4, 38.0, 31.0, 12.1, 0.0, 8200),
+    ("052690.KS", "052690", "한전기술", "KOSPI", "원전설계", 27.4, 4.10, 3.60, 15.2, 28.5, 35.0, 29.0, 16.8, 0.9, 680),
     ("336260.KS", "336260", "두산퓨얼셀", "KOSPI", "연료전지", 28.5, 2.10, 1.42, 7.6, 71.0, 52.0, 41.0, 27.4, 0.0, 420),
     ("012450.KS", "012450", "한화에어로스페이스", "KOSPI", "방산·우주", 16.9, 3.45, 1.48, 22.8, 78.9, 85.0, 76.0, 36.2, 0.7, 9400),
     ("079550.KS", "079550", "LIG넥스원", "KOSPI", "방산", 19.2, 3.10, 1.38, 18.2, 75.4, 44.0, 38.0, 26.8, 1.0, 2900),
     ("064350.KS", "064350", "현대로템", "KOSPI", "방산·철도", 15.4, 2.85, 1.24, 20.4, 77.2, 68.0, 59.0, 29.1, 0.6, 4600),
+    ("047810.KS", "047810", "한국항공우주", "KOSPI", "방산·우주", 21.8, 3.20, 1.65, 14.8, 76.0, 39.0, 33.0, 19.5, 0.8, 3100),
     ("329180.KS", "329180", "HD현대중공업", "KOSPI", "조선", 21.5, 3.20, 1.18, 16.8, 79.5, 115.0, 98.0, 24.5, 0.5, 7500),
     ("042660.KS", "042660", "한화오션", "KOSPI", "조선", 23.0, 2.95, 1.05, 14.2, 78.0, 95.0, 82.0, 22.0, 0.0, 5100),
+    ("010140.KS", "010140", "삼성중공업", "KOSPI", "조선", 19.8, 2.10, 0.88, 11.5, 79.0, 84.0, 70.0, 18.2, 0.0, 4200),
     ("277810.KQ", "277810", "레인보우로보틱스", "KOSDAQ", "로봇", 65.0, 11.20, 18.50, 17.5, 18.4, 58.0, 49.0, 42.0, 0.0, 210),
     ("108490.KQ", "108490", "로보티즈", "KOSDAQ", "로봇", 42.0, 5.40, 9.20, 13.8, 22.1, 45.0, 38.0, 31.5, 0.0, 150),
+    ("454910.KS", "454910", "두산로보틱스", "KOSPI", "로봇", 58.0, 8.90, 14.50, 8.2, 16.5, 34.0, 28.0, 26.0, 0.0, 110),
     ("307950.KS", "307950", "현대오토에버", "KOSPI", "AI·SW", 22.4, 2.75, 1.12, 14.6, 54.0, 28.0, 24.0, 17.8, 0.9, 2600),
+    ("035420.KS", "035420", "NAVER", "KOSPI", "인터넷·AI", 18.4, 1.35, 2.90, 8.9, 42.0, 24.0, 21.0, 11.5, 0.6, 24000),
+    ("035720.KS", "035720", "카카오", "KOSPI", "인터넷·AI", 26.5, 1.48, 2.15, 6.4, 48.5, 19.0, 16.0, 9.8, 0.2, 11500),
     ("263860.KQ", "263860", "지니언스", "KOSDAQ", "사이버보안", 17.8, 2.60, 2.85, 18.4, 24.5, 36.0, 31.0, 21.4, 1.3, 180),
     ("053800.KQ", "053800", "안랩", "KOSDAQ", "사이버보안", 19.5, 2.25, 2.40, 13.5, 29.0, 27.0, 22.0, 15.6, 1.5, 340),
     ("012750.KS", "012750", "에스원", "KOSPI", "보안서비스", 11.8, 1.28, 0.85, 12.4, 31.2, 12.5, 11.0, 8.4, 4.1, 3100),
@@ -71,6 +79,7 @@ KR_STOCKS = [
     ("207940.KS", "207940", "삼성바이오로직스", "KOSPI", "바이오", 48.0, 6.10, 14.20, 14.2, 46.5, 29.0, 25.0, 21.5, 0.0, 16000),
     ("068270.KS", "068270", "셀트리온", "KOSPI", "바이오", 29.5, 2.15, 8.60, 9.4, 32.0, 42.0, 35.0, 33.4, 0.6, 9800),
     ("196170.KQ", "196170", "알테오젠", "KOSDAQ", "바이오", 54.0, 14.50, 28.00, 28.0, 19.5, 120.0, 95.0, 65.0, 0.0, 640),
+    ("000100.KS", "000100", "유한양행", "KOSPI", "제약", 38.0, 3.90, 4.20, 10.5, 26.0, 48.0, 42.0, 16.4, 0.5, 1400),
     ("214450.KQ", "214450", "파마리서치", "KOSDAQ", "미용의료", 16.4, 3.65, 5.10, 24.8, 16.2, 46.0, 41.0, 32.8, 1.2, 1450),
     ("278470.KS", "278470", "에이피알", "KOSPI", "뷰티·디바이스", 15.9, 4.20, 2.65, 29.4, 28.4, 52.0, 45.0, 38.5, 1.8, 1320),
     ("005380.KS", "005380", "현대차", "KOSPI", "자동차", 5.4, 0.62, 0.34, 13.8, 72.0, 18.0, 16.5, 9.8, 4.8, 145000),
@@ -82,37 +91,63 @@ KR_STOCKS = [
     ("085620.KS", "085620", "미래에셋생명", "KOSPI", "보험", 7.4, 0.48, 0.38, 8.9, 78.5, 28.0, 24.0, 12.4, 3.8, 3400),
     ("033780.KS", "033780", "KT&G", "KOSPI", "필수소비재", 11.5, 1.32, 1.95, 13.4, 34.2, 15.8, 14.2, 11.2, 5.1, 12500),
     ("003230.KS", "003230", "삼양식품", "KOSPI", "음식료", 16.8, 4.85, 2.95, 32.1, 41.0, 82.0, 74.0, 44.5, 0.8, 3900),
-    ("253450.KQ", "253450", "스튜디오드래곤", "KOSDAQ", "미디어", 18.2, 1.18, 1.45, 7.8, 39.5, 34.0, 28.0, 16.5, 0.0, 1100),
+    ("010130.KS", "010130", "고려아연", "KOSPI", "비철금속", 18.2, 1.42, 1.10, 9.2, 32.0, 24.0, 21.0, 14.5, 2.4, 8900),
 ]
 
 US_STOCKS = [
+    # 반도체 & AI 인프라 (AMD, TSM, QCOM, INTC, ARM, ASML, AMAT, LRCX, KLAC, SMCI, VRT 등 완비)
     ("NVDA", "NVDA", "엔비디아 (NVIDIA)", "NASDAQ", "Semiconductors", 13.7, 22.4, 14.20, 85.2, 22.4, 107.7, 98.0, 103.2, 0.61, 64000),
-    ("CRWV", "CRWV", "코어위브 (CoreWeave)", "NASDAQ", "AI Cloud", -8.6, 5.61, 2.30, -25.0, 88.0, 45.0, 60.0, 168.0, 0.0, 2300),
-    ("NBIS", "NBIS", "네비우스 (Nebius Group)", "NASDAQ", "AI Cloud", -12.0, 4.80, 4.10, -14.0, 35.0, 50.0, 65.0, 140.0, 0.0, 450),
-    ("ALAB", "ALAB", "아스테라 랩스 (Astera Labs)", "NASDAQ", "Semiconductors", 42.0, 14.5, 16.20, 24.0, 18.0, 85.0, 72.0, 115.0, 0.0, 320),
+    ("AMD", "AMD", "AMD (Advanced Micro Devices)", "NASDAQ", "Semiconductors", 24.5, 3.85, 7.40, 18.5, 12.4, 48.0, 42.0, 26.5, 0.0, 3400),
+    ("TSM", "TSM", "TSMC (Taiwan Semiconductor)", "NYSE", "Semiconductors", 19.8, 6.40, 8.90, 29.5, 28.0, 52.0, 46.0, 36.0, 1.4, 48000),
     ("AVGO", "AVGO", "브로드컴 (Broadcom)", "NASDAQ", "Semiconductors", 28.4, 14.2, 12.40, 42.5, 68.0, 44.0, 41.0, 41.2, 1.2, 21000),
     ("MU", "MU", "마이크론 (Micron)", "NASDAQ", "Semiconductors", 9.4, 2.15, 2.80, 18.8, 34.5, 140.0, 115.0, 62.0, 0.4, 8500),
     ("MRVL", "MRVL", "마벨 테크놀로지 (Marvell)", "NASDAQ", "Semiconductors", 26.8, 4.90, 9.80, 19.4, 31.2, 68.0, 55.0, 52.0, 0.3, 1800),
+    ("QCOM", "QCOM", "퀄컴 (Qualcomm)", "NASDAQ", "Semiconductors", 15.2, 6.80, 4.10, 41.0, 58.0, 24.0, 21.0, 16.5, 2.1, 12500),
+    ("INTC", "INTC", "인텔 (Intel)", "NASDAQ", "Semiconductors", 28.0, 1.15, 1.95, 4.2, 46.0, 15.0, 12.0, 6.5, 0.0, 11000),
+    ("ARM", "ARM", "ARM 홀딩스 (Arm Holdings)", "NASDAQ", "Semiconductors", 58.0, 21.0, 28.50, 22.0, 11.0, 44.0, 38.0, 29.0, 0.0, 1100),
+    ("ASML", "ASML", "ASML (ASML Holding)", "NASDAQ", "Semiconductors", 29.5, 16.4, 9.20, 48.0, 44.0, 32.0, 28.0, 22.5, 0.9, 9800),
+    ("AMAT", "AMAT", "어플라이드 머티어리얼즈 (Applied Materials)", "NASDAQ", "Semiconductors", 18.6, 7.90, 5.40, 38.5, 36.0, 26.0, 23.0, 15.8, 0.8, 8600),
+    ("LRCX", "LRCX", "램리서치 (Lam Research)", "NASDAQ", "Semiconductors", 20.4, 9.80, 5.90, 42.0, 54.0, 31.0, 27.0, 19.4, 0.9, 6400),
+    ("KLAC", "KLAC", "KLA (KLA Corp)", "NASDAQ", "Semiconductors", 22.8, 18.5, 8.10, 68.0, 64.0, 29.0, 25.0, 18.2, 0.8, 4100),
+    ("ALAB", "ALAB", "아스테라 랩스 (Astera Labs)", "NASDAQ", "Semiconductors", 42.0, 14.5, 16.20, 24.0, 18.0, 85.0, 72.0, 115.0, 0.0, 320),
+    ("SMCI", "SMCI", "슈퍼마이크로 (Super Micro)", "NASDAQ", "AI Server", 14.5, 3.80, 1.15, 26.5, 42.0, 58.0, 48.0, 74.0, 0.0, 1200),
+    ("VRT", "VRT", "버티브 (Vertiv Holdings)", "NYSE", "AI Infrastructure", 26.2, 12.4, 3.40, 36.0, 74.0, 54.0, 46.0, 24.5, 0.1, 1400),
+    ("CRWV", "CRWV", "코어위브 (CoreWeave)", "NASDAQ", "AI Cloud", -8.6, 5.61, 2.30, -25.0, 88.0, 45.0, 60.0, 168.0, 0.0, 2300),
+    ("NBIS", "NBIS", "네비우스 (Nebius Group)", "NASDAQ", "AI Cloud", -12.0, 4.80, 4.10, -14.0, 35.0, 50.0, 65.0, 140.0, 0.0, 450),
+    # 빅테크 & 소프트웨어
     ("AAPL", "AAPL", "애플 (Apple)", "NASDAQ", "Big Tech", 31.2, 42.0, 7.90, 135.0, 78.5, 14.5, 13.0, 7.8, 0.45, 118000),
     ("MSFT", "MSFT", "마이크로소프트 (Microsoft)", "NASDAQ", "Big Tech", 33.4, 11.8, 11.50, 36.2, 32.0, 18.2, 16.8, 16.4, 0.72, 112000),
     ("AMZN", "AMZN", "아마존 (Amazon)", "NASDAQ", "Big Tech", 34.0, 8.40, 3.20, 22.8, 56.4, 48.0, 42.0, 12.8, 0.0, 108000),
     ("META", "META", "메타 (Meta Platforms)", "NASDAQ", "Big Tech", 24.6, 8.95, 8.40, 35.4, 26.8, 54.0, 49.0, 21.5, 0.35, 86000),
     ("GOOGL", "GOOGL", "알파벳 (Alphabet)", "NASDAQ", "Big Tech", 21.8, 6.40, 6.10, 30.2, 18.4, 29.0, 26.0, 14.8, 0.45, 104000),
-    ("PANW", "PANW", "팔로알토 네트웍스 (Palo Alto)", "NASDAQ", "Cybersecurity", 36.5, 16.2, 13.50, 28.4, 48.0, 39.0, 35.0, 39.0, 0.0, 3200),
-    ("CRWD", "CRWD", "크라우드스트라이크 (CrowdStrike)", "NASDAQ", "Cybersecurity", 44.0, 19.5, 16.80, 24.6, 42.5, 42.0, 38.0, 31.4, 0.0, 1400),
-    ("NET", "NET", "클라우드플레어 (Cloudflare)", "NYSE", "Cybersecurity", 52.0, 18.0, 19.20, 18.2, 54.0, 48.0, 41.0, 29.5, 0.0, 420),
+    ("ORCL", "ORCL", "오라클 (Oracle)", "NYSE", "Cloud & AI", 24.5, 18.2, 6.80, 54.0, 79.0, 28.0, 24.0, 16.5, 1.1, 18500),
+    ("CRM", "CRM", "세일즈포스 (Salesforce)", "NYSE", "Enterprise SW", 28.4, 4.90, 7.20, 16.5, 22.0, 26.0, 22.0, 12.4, 0.5, 11200),
+    ("ADBE", "ADBE", "어도비 (Adobe)", "NASDAQ", "Software", 24.8, 12.5, 8.40, 44.0, 38.0, 18.5, 16.5, 11.8, 0.0, 8400),
     ("PLTR", "PLTR", "팔란티어 (Palantir)", "NYSE", "AI Software", 68.0, 22.4, 24.50, 24.5, 12.4, 65.0, 58.0, 30.2, 0.0, 1100),
     ("NOW", "NOW", "서비스나우 (ServiceNow)", "NYSE", "AI Software", 45.0, 15.8, 15.40, 21.8, 38.0, 31.0, 28.0, 23.4, 0.0, 3900),
     ("APP", "APP", "앱러빈 (AppLovin)", "NASDAQ", "AI Software", 31.0, 24.5, 14.20, 62.0, 74.0, 110.0, 92.0, 43.0, 0.0, 2100),
+    ("PANW", "PANW", "팔로알토 네트웍스 (Palo Alto)", "NASDAQ", "Cybersecurity", 36.5, 16.2, 13.50, 28.4, 48.0, 39.0, 35.0, 39.0, 0.0, 3200),
+    ("CRWD", "CRWD", "크라우드스트라이크 (CrowdStrike)", "NASDAQ", "Cybersecurity", 44.0, 19.5, 16.80, 24.6, 42.5, 42.0, 38.0, 31.4, 0.0, 1400),
+    ("NET", "NET", "클라우드플레어 (Cloudflare)", "NYSE", "Cybersecurity", 52.0, 18.0, 19.20, 18.2, 54.0, 48.0, 41.0, 29.5, 0.0, 420),
+    # 헬스케어 · 소비재 · 금융 · 전력 · 우주 · 테슬라
     ("LLY", "LLY", "일라이릴리 (Eli Lilly)", "NYSE", "Healthcare", 38.5, 34.0, 17.50, 58.4, 72.0, 72.0, 64.0, 36.5, 0.65, 8900),
+    ("UNH", "UNH", "유나이티드헬스 (UnitedHealth)", "NYSE", "Healthcare", 18.4, 5.20, 1.18, 26.4, 68.0, 14.5, 13.0, 9.2, 1.6, 26000),
+    ("ISRG", "ISRG", "인튜이티브 서지컬 (Intuitive)", "NASDAQ", "MedTech", 48.0, 11.2, 18.40, 19.5, 8.5, 28.0, 24.0, 17.8, 0.0, 2200),
     ("JNJ", "JNJ", "존슨앤존슨 (J&J)", "NYSE", "Healthcare", 14.8, 4.95, 4.10, 31.2, 58.0, 11.2, 10.5, 6.4, 3.2, 24000),
-    ("AMGN", "AMGN", "암젠 (Amgen)", "NASDAQ", "Healthcare", 15.6, 18.4, 4.80, 44.5, 78.0, 16.8, 15.2, 18.5, 3.1, 11500),
     ("WMT", "WMT", "월마트 (Walmart)", "NYSE", "Consumer", 29.4, 7.80, 0.95, 21.4, 64.0, 14.2, 13.0, 6.2, 1.1, 35000),
     ("COST", "COST", "코스트코 (Costco)", "NASDAQ", "Consumer", 46.5, 15.2, 1.48, 30.8, 48.5, 15.6, 14.2, 8.1, 0.55, 11200),
+    ("NFLX", "NFLX", "넷플릭스 (Netflix)", "NASDAQ", "Media", 34.2, 14.8, 8.60, 36.5, 62.0, 42.0, 36.0, 15.8, 0.0, 7400),
+    ("UBER", "UBER", "우버 (Uber Technologies)", "NYSE", "Mobility", 24.5, 8.20, 3.40, 28.0, 64.0, 65.0, 52.0, 18.4, 0.0, 6200),
+    ("JPM", "JPM", "JP모건 (JPMorgan Chase)", "NYSE", "Financials", 12.4, 1.95, 3.40, 17.8, 78.0, 16.5, 15.0, 11.2, 2.3, 42000),
+    ("V", "V", "비자 (Visa)", "NYSE", "Financials", 27.5, 14.2, 14.80, 48.5, 54.0, 15.8, 14.5, 10.5, 0.75, 19500),
     ("PYPL", "PYPL", "페이팔 (PayPal)", "NASDAQ", "Fintech", 12.4, 3.45, 1.85, 24.2, 54.0, 21.5, 19.0, 8.4, 0.0, 6400),
     ("HOOD", "HOOD", "로빈후드 (Robinhood)", "NASDAQ", "Fintech", 22.8, 4.10, 6.50, 18.6, 32.0, 85.0, 72.0, 36.0, 0.0, 1200),
+    ("COIN", "COIN", "코인베이스 (Coinbase)", "NASDAQ", "Crypto & Fintech", 24.0, 5.40, 8.20, 22.0, 38.0, 110.0, 90.0, 65.0, 0.0, 2400),
+    ("GEV", "GEV", "GE 버노바 (GE Vernova)", "NYSE", "Power & Grid", 32.0, 8.40, 2.20, 18.5, 42.0, 78.0, 65.0, 18.0, 0.3, 2800),
+    ("CEG", "CEG", "컨스텔레이션 에너지 (Constellation)", "NASDAQ", "Nuclear Power", 24.8, 5.80, 2.85, 22.4, 68.0, 46.0, 38.0, 14.2, 0.6, 3600),
     ("RKLB", "RKLB", "로켓랩 (Rocket Lab)", "NASDAQ", "Space & Defense", 48.0, 12.5, 15.40, 17.5, 44.0, 55.0, 48.0, 48.0, 0.0, 120),
     ("BE", "BE", "블룸에너지 (Bloom Energy)", "NYSE", "Clean Energy", 34.0, 9.20, 2.40, 19.2, 68.0, 62.0, 51.0, 34.5, 0.0, 240),
+    ("IONQ", "IONQ", "아이온큐 (IonQ)", "NYSE", "Quantum", -15.0, 9.80, 38.0, -28.0, 12.0, 35.0, 40.0, 95.0, 0.0, -80),
     ("TSLA", "TSLA", "테슬라 (Tesla)", "NASDAQ", "EV & AI", 65.0, 12.4, 8.90, 18.4, 24.0, 22.0, 18.0, 14.5, 0.0, 14500),
 ]
 
@@ -120,7 +155,6 @@ US_STOCKS = [
 # 3. 네이버 증권 실시간/NXT 시세 조회 + yfinance 실시간 재무 패치
 # =========================================================
 def fetch_naver_kr_realtime(code):
-    """네이버 모바일 증권 API에서 KRX/NXT 실시간 현재가·등락률·거래량 조회"""
     try:
         url = f"https://m.stock.naver.com/api/stock/{code}/basic"
         headers = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"}
@@ -128,7 +162,6 @@ def fetch_naver_kr_realtime(code):
         if r.status_code != 200:
             return None
         data = r.json()
-        # NXT(넥스트레이드) 프리/애프터마켓 시세가 있으면 우선 사용, 없으면 정규장 현재가
         nxt_info = data.get("overMarketPriceInfo") or {}
         if nxt_info and nxt_info.get("overPrice"):
             p_str = str(nxt_info.get("overPrice", "")).replace(",", "")
@@ -153,7 +186,6 @@ def fetch_naver_kr_realtime(code):
     return None
 
 def fetch_yf_live_fundamentals(yf_ticker):
-    """yfinance info에서 최신 PER, PBR, PSR, ROE, 부채비율, 성장률 실시간 추출"""
     try:
         info = yf.Ticker(yf_ticker).info or {}
         if not info:
@@ -197,7 +229,6 @@ def evaluate_stock_record(mkt, tk, name, idx_name, sector, df, bench_ret_6m, liv
     chg_pct = (price - prev) / prev * 100 if prev > 0 else 0.0
     session_tag = "KRX" if mkt == "KR" else "US"
 
-    # 네이버 실시간/NXT 시세가 들어오면 최신 체결가로 덮어쓰기
     if naver_rt and naver_rt.get("price", 0) > 0:
         price = naver_rt["price"]
         chg_pct = naver_rt["chg_pct"]
@@ -214,7 +245,7 @@ def evaluate_stock_record(mkt, tk, name, idx_name, sector, df, bench_ret_6m, liv
             "volume": float(row["Volume"]) if pd.notna(row["Volume"]) else 0.0
         })
 
-    ma50 = float(close.rolling(50).mean().iloc[-1])
+    ma50 = float(close.rolling(50).mean().iloc[-1]) if len(close) >= 50 else price
     ma150 = float(close.rolling(150).mean().iloc[-1]) if len(close) >= 150 else ma50
     ma200 = float(close.rolling(200).mean().iloc[-1]) if len(close) >= 200 else ma150
     ma200_prev = float(close.rolling(200).mean().iloc[-21]) if len(close) >= 221 else ma200
@@ -232,11 +263,10 @@ def evaluate_stock_record(mkt, tk, name, idx_name, sector, df, bench_ret_6m, liv
     vol_m = float(pct_rets.tail(20).std() * np.sqrt(20) * 100) if len(pct_rets) >= 20 else 7.0
 
     pivot_price = float(high.iloc[-21:-1].max()) if len(high) >= 21 else high52
-    pivot_gap = (price - pivot_price) / pivot_price * 100
+    pivot_gap = (price - pivot_price) / pivot_price * 100 if pivot_price > 0 else 0.0
     avg_vol20 = float(vol.iloc[-21:-1].mean()) if len(vol) >= 21 else float(vol.mean())
     vol_ratio = float(vol.iloc[-1]) / avg_vol20 if avg_vol20 > 0 else 1.0
 
-    # 실시간 yfinance 재무 지표가 있으면 최우선 반영 (오래된 고정값 방지)
     per = live_fund.get("per") if live_fund.get("per") is not None else fallback_vals["per"]
     pbr = live_fund.get("pbr") if live_fund.get("pbr") is not None else fallback_vals["pbr"]
     psr = live_fund.get("psr") if live_fund.get("psr") is not None else fallback_vals["psr"]
@@ -363,13 +393,12 @@ def build_all_data():
         except Exception:
             pass
 
-    # 미국 핵심주 실시간 재무 + 한국 종목 네이버 실시간/NXT 시세 병렬 조회
     us_yf_list = [u[0] for u in US_STOCKS]
     kr_code_list = [u[1] for u in KR_STOCKS]
 
     live_funds = {}
     naver_rts = {}
-    with ThreadPoolExecutor(max_workers=12) as ex:
+    with ThreadPoolExecutor(max_workers=14) as ex:
         f_us = {ex.submit(fetch_yf_live_fundamentals, t): t for t in us_yf_list}
         f_kr = {ex.submit(fetch_naver_kr_realtime, c): c for c in kr_code_list}
         for fut, t in f_us.items():
@@ -384,7 +413,7 @@ def build_all_data():
         yf_t, tk, name, idx_name, sector, per, pbr, psr, roe, debt, eps_q, eps_y, rev_g, div_y, ocf_ttm = u
         try:
             df = raw[yf_t].dropna(subset=["Close"]).copy()
-            if len(df) < 80:
+            if len(df) < 60:
                 continue
             fb = {
                 "per": per, "pbr": pbr, "psr": psr, "roe": roe, "debt": debt,
@@ -404,20 +433,21 @@ def build_all_data():
 stocks_by_mkt, bars_by_ticker, updated_at, bench_ret = build_all_data()
 
 # =========================================================
-# 5. 목록 외 미국·한국 전종목 실시간 온디맨드 검색 지원 (코어위브 등)
+# 5. 목록 외 미국·한국 전종목 실시간 온디맨드 검색 지원
 # =========================================================
-# 한글명 -> 영문 티커 주요 별칭 사전 (검색 편의성 극대화)
 KOR_ALIAS_MAP = {
-    "코어위브": "CRWV", "네비우스": "NBIS", "아이렌": "IREN", "어플라이드디지털": "APLD",
-    "아스테라랩스": "ALAB", "아이온큐": "IONQ", "리게티": "RGTI", "디웨이브": "QBTS",
-    "템퍼스ai": "TEM", "사운드하운드": "SOUN", "오클로": "OKLO", "뉴스케일파워": "SMR",
-    "버티브": "VRT", "슈퍼마이크로": "SMCI", "암": "ARM", "퀄컴": "QCOM",
-    "인텔": "INTC", "오라클": "ORCL", "세일즈포스": "CRM", "스노우플레이크": "SNOW",
-    "데이터독": "DDOG", "몽고디비": "MDB", "코인베이스": "COIN", "스트래티지": "MSTR",
-    "서클": "CRCL", "소파이": "SOFI", "누홀딩스": "NU", "우버": "UBER",
-    "에어비앤비": "ABNB", "스포티파이": "SPOT", "넷플릭스": "NFLX", "디즈니": "DIS",
-    "코카콜라": "KO", "펩시코": "PEP", "스타벅스": "SBUX", "나이키": "NKE",
-    "보잉": "BA", "록히드마틴": "LMT", "제너럴일렉트릭": "GE", "버크셔": "BRK-B"
+    "에이엠디": "AMD", "코어위브": "CRWV", "네비우스": "NBIS", "아이렌": "IREN",
+    "어플라이드디지털": "APLD", "아스테라랩스": "ALAB", "아이온큐": "IONQ",
+    "리게티": "RGTI", "디웨이브": "QBTS", "템퍼스ai": "TEM", "사운드하운드": "SOUN",
+    "오클로": "OKLO", "뉴스케일파워": "SMR", "버티브": "VRT", "슈퍼마이크로": "SMCI",
+    "암": "ARM", "퀄컴": "QCOM", "인텔": "INTC", "오라클": "ORCL",
+    "세일즈포스": "CRM", "스노우플레이크": "SNOW", "데이터독": "DDOG", "몽고디비": "MDB",
+    "코인베이스": "COIN", "스트래티지": "MSTR", "서클": "CRCL", "소파이": "SOFI",
+    "누홀딩스": "NU", "우버": "UBER", "에어비앤비": "ABNB", "스포티파이": "SPOT",
+    "넷플릭스": "NFLX", "디즈니": "DIS", "코카콜라": "KO", "펩시코": "PEP",
+    "스타벅스": "SBUX", "나이키": "NKE", "보잉": "BA", "록히드마틴": "LMT",
+    "제너럴일렉트릭": "GE", "버크셔": "BRK-B", "티에스엠씨": "TSM", "램리서치": "LRCX",
+    "어플라이드머티어리얼즈": "AMAT", "비자": "V", "마스터카드": "MA", "유나이티드헬스": "UNH"
 }
 
 if "extra_stocks" not in st.session_state:
@@ -425,7 +455,6 @@ if "extra_stocks" not in st.session_state:
 if "extra_bars" not in st.session_state:
     st.session_state.extra_bars = {}
 
-# URL 쿼리 파라미터(?lookup=CRWV)로 들어온 전종목 실시간 조회 처리
 lookup_q = st.query_params.get("lookup", "").strip()
 auto_select_id = ""
 if lookup_q:
@@ -434,13 +463,11 @@ if lookup_q:
     is_kr_code = bool(re.match(r"^\d{6}$", resolved_ticker))
     mkt_target = "KR" if is_kr_code else "US"
 
-    # 이미 로드된 목록에 있는지 먼저 확인
     existing = [s for s in (stocks_by_mkt["KR"] + stocks_by_mkt["US"] + st.session_state.extra_stocks)
                 if s["ticker"].upper() == resolved_ticker or resolved_ticker in s["name"].upper()]
     if existing:
         auto_select_id = existing[0]["id"]
     else:
-        # 실시간으로 yfinance에서 전종목 조회 (코어위브 등 신규/중소형주 포함)
         yf_sym = f"{resolved_ticker}.KS" if is_kr_code else resolved_ticker
         df_on = yf.download(yf_sym, period="4y", progress=False)
         if (df_on is None or df_on.empty) and is_kr_code:
@@ -450,7 +477,7 @@ if lookup_q:
             if isinstance(df_on.columns, pd.MultiIndex):
                 df_on.columns = df_on.columns.get_level_values(0)
             df_on = df_on.dropna(subset=["Close"])
-            if len(df_on) >= 20:
+            if len(df_on) >= 15:
                 live_f = fetch_yf_live_fundamentals(yf_sym)
                 n_rt = fetch_naver_kr_realtime(resolved_ticker) if is_kr_code else None
                 disp_name = live_f.get("name") or resolved_ticker
@@ -488,14 +515,14 @@ payload_json = json.dumps({
 }, ensure_ascii=False)
 
 # =========================================================
-# 6. 프론트엔드 HTML/JS (5대 대가 + 실시간 재무 + NXT 배지 + 전종목 검색)
+# 6. 프론트엔드 HTML/JS (FitValue Investing 브랜딩 + 5대 대가)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MASTERSCREEN — 5대 투자 대가 전종목 AI 검증 (v12.0)</title>
+  <title>FitValue Investing — 5대 투자 대가 전종목 AI 검증</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
@@ -531,11 +558,11 @@ full_html = f"""<!DOCTYPE html>
     <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-3">
       <div class="flex items-center justify-between gap-3">
         <button id="brand-home-btn" type="button" class="flex items-center gap-3 text-left group">
-          <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center font-extrabold text-emerald-400">MS</div>
+          <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center font-extrabold text-emerald-400">FV</div>
           <div>
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-base sm:text-lg font-extrabold tracking-tight text-white">MASTER<span class="text-emerald-400">SCREEN</span></span>
-              <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">● 네이버 KRX/NXT + 실시간 재무 · v12.0</span>
+              <span class="text-base sm:text-lg font-extrabold tracking-tight text-white">FitValue <span class="text-emerald-400">Investing</span></span>
+              <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">● 네이버 KRX/NXT + 실시간 재무</span>
             </div>
             <p class="text-[11px] text-slate-400">윌리엄 오닐 · 피터 린치 · 마크 미너비니 · 제시 리버모어 · 켄 피셔 5대 투자대가 전종목 실시간 검증</p>
           </div>
@@ -549,7 +576,7 @@ full_html = f"""<!DOCTYPE html>
       <div id="search-wrapper" class="relative">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
-            <input id="global-search-input" type="text" autocomplete="off" placeholder="전종목 실시간 검색 (삼성전자, 코어위브, CRWV, 엔비디아, NVDA, 테슬라, 어떤 티커든 입력 가능)" class="w-full px-4 py-2.5 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
+            <input id="global-search-input" type="text" autocomplete="off" placeholder="전종목 실시간 검색 (삼성전자, AMD, 코어위브, CRWV, 엔비디아, NVDA, TSMC, 어떤 티커든 입력)" class="w-full px-4 py-2.5 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
           </div>
           <button id="search-submit-btn" type="button" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-[#0B0F19] transition-colors shrink-0">정밀진단</button>
         </div>
@@ -560,8 +587,8 @@ full_html = f"""<!DOCTYPE html>
   <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5"></main>
   <div id="backtest-modal-root" style="display:none;" class="hidden fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"></div>
   <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-6 mt-4 border-t border-[#1E293B]/70 text-[11px] text-slate-500 flex flex-col sm:flex-row justify-between gap-2">
-    <span>MASTERSCREEN v12.0 · 네이버 KRX/NXT 시세 + yfinance 실시간 재무·차트 연동</span>
-    <span>기본 목록 외 미국·한국 전종목 티커(예: CRWV, NBIS, PLTR 등)도 검색창 입력 시 실시간으로 불러와 검증합니다.</span>
+    <span>FitValue Investing · 5대 투자대가(오닐·린치·미너비니·리버모어·켄 피셔) 전종목 실시간 검증 엔진</span>
+    <span>기본 목록 외 미국·한국 전종목 티커도 검색창 입력 시 실시간으로 불러와 검증합니다.</span>
   </footer>
   <script>
     (function () {{
@@ -575,10 +602,9 @@ full_html = f"""<!DOCTYPE html>
         comboSelected: {{ oneil: false, lynch: false, minervini: false, livermore: false, fisher: false }},
         minCrowns: 0,
         includeWarn: false,
-        signalTab: "UP",
         sortKey: "passCount",
         sortDir: "desc",
-        visibleLimit: 80,
+        visibleLimit: 100,
         selectedStock: null,
         showGuide: false,
         loading: false,
@@ -869,7 +895,7 @@ full_html = f"""<!DOCTYPE html>
 
         html.push("  <section class=\\"bg-[#131A2A] border border-[#1E293B] rounded-2xl overflow-hidden\\">");
         html.push("    <div class=\\"px-4 py-3 border-b border-[#1E293B] flex flex-wrap items-center justify-between gap-2 text-xs\\">");
-        html.push("      <div class=\\"flex items-center gap-2\\"><span class=\\"font-extrabold text-white\\">📈 일봉 차트 (TradingView 차트 엔진)</span><span class=\\"px-2 py-0.5 rounded bg-[#0B0F19] border border-[#1E293B] text-[11px] text-slate-300\\">" + esc(tvSym) + "</span></div>");
+        html.push("      <div class=\\"flex items-center gap-2\\"><span class=\\"font-extrabold text-white\\">📈 일봉 차트 (FitValue 차트 엔진)</span><span class=\\"px-2 py-0.5 rounded bg-[#0B0F19] border border-[#1E293B] text-[11px] text-slate-300\\">" + esc(tvSym) + "</span></div>");
         html.push("      <div class=\\"flex items-center gap-2\\">");
         html.push("        <a href=\\"" + tvExtUrl + "\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\" class=\\"px-2.5 py-1 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/35 text-blue-300 font-bold\\">TradingView 크게 보기 ↗</a>");
         html.push("        <a href=\\"" + finExtUrl + "\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\" class=\\"px-2.5 py-1 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-[#1E293B] text-slate-300 font-bold\\">" + finExtLabel + "</a>");
@@ -1102,7 +1128,6 @@ full_html = f"""<!DOCTYPE html>
           return "<button type=\\"button\\" data-action=\\"pick-search\\" data-id=\\"" + esc(s.id) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs hover:bg-slate-800 flex items-center justify-between border-b border-[#1E293B]\\"><span><strong class=\\"text-white\\">" + esc(s.name) + "</strong> <span class=\\"text-slate-400 ml-1\\">" + esc(s.ticker) + " · " + esc(s.market) + "</span></span><span class=\\"text-emerald-300 font-bold\\">" + (s.passCount || 0) + "/5관왕</span></button>";
         }});
 
-        // 기본 목록에 없는 미국/한국 전종목 실시간 조회 버튼 항상 제공
         rowsHtml.push("<button type=\\"button\\" data-action=\\"live-lookup\\" data-q=\\"" + esc(rawQ) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-950/30 hover:bg-emerald-900/40 text-emerald-300 font-bold flex items-center justify-between\\"><span>🌐 '" + esc(rawQ) + "' 미국·한국 전종목 실시간 데이터 조회 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
 
         dd.innerHTML = rowsHtml.join("");
@@ -1112,13 +1137,17 @@ full_html = f"""<!DOCTYPE html>
       function triggerLiveLookup(rawQ) {{
         var q = String(rawQ || "").trim();
         if (!q) return;
-        // 상위 Streamlit 프레임의 URL 쿼리 파라미터(?lookup=...)를 변경해 Python 백엔드에서 실시간 조회
+        var mainRoot = document.getElementById("main-root");
+        if (mainRoot) {{
+          mainRoot.innerHTML = "<div class=\\"p-12 text-center bg-[#131A2A] border border-emerald-500/40 rounded-2xl text-sm text-emerald-300 font-bold\\">⏳ '" + esc(q) + "' 실시간 시세 및 재무 데이터를 불러오는 중입니다...</div>";
+        }}
         try {{
-          var parentUrl = new URL(window.parent.location.href);
-          parentUrl.searchParams.set("lookup", q);
-          window.parent.location.href = parentUrl.toString();
+          var targetWin = window.top || window.parent || window;
+          var targetUrl = new URL(targetWin.location.href);
+          targetUrl.searchParams.set("lookup", q);
+          targetWin.location.href = targetUrl.toString();
         }} catch (e) {{
-          window.location.search = "?lookup=" + encodeURIComponent(q);
+          window.open("?lookup=" + encodeURIComponent(q), "_top");
         }}
       }}
 
@@ -1208,7 +1237,7 @@ full_html = f"""<!DOCTYPE html>
 
       function simulateMasterOnBars(masterId, stockInfo, bars, testStartDate) {{
         var trades = [];
-        if (!Array.isArray(bars) || bars.length < 40) return trades;
+        if (!Array.isArray(bars) || bars.length < 30) return trades;
         var startIdx = getSimStartIdx(bars, testStartDate);
         if (startIdx >= bars.length - 5) startIdx = Math.min(20, Math.floor(bars.length / 3));
         var pos = null, cooldownUntil = -1;
@@ -1425,7 +1454,7 @@ full_html = f"""<!DOCTYPE html>
           var st = targets[i];
           var res = await fetch("/api/backtest-candles?market=" + (st.market || bt.market) + "&ticker=" + encodeURIComponent(st.ticker));
           var j = await res.json();
-          if (j && Array.isArray(j.bars) && j.bars.length >= 25) {{
+          if (j && Array.isArray(j.bars) && j.bars.length >= 20) {{
             loaded.push({{ stock: st, bars: j.bars }});
             var lastD = j.bars[j.bars.length - 1].date;
             if (!maxDate || lastD > maxDate) maxDate = lastD;
@@ -1473,7 +1502,7 @@ full_html = f"""<!DOCTYPE html>
         var html = [];
         html.push("<div class=\\"w-full max-w-6xl bg-[#0F1624] border border-[#1E293B] rounded-2xl shadow-2xl overflow-hidden my-auto\\">");
         html.push("  <div class=\\"px-5 py-4 border-b border-[#1E293B] flex flex-wrap items-center justify-between gap-3 bg-[#131A2A]\\">");
-        html.push("    <div><h2 class=\\"text-base sm:text-lg font-extrabold text-white\\">🏆 5대 투자 대가별 3년 복리 수익률 비교 백테스터</h2><p class=\\"text-[11px] text-slate-400 mt-0.5\\">오닐 · 린치 · 미너비니 · 리버모어 · 켄 피셔 전략을 최근 3년 실제 일봉으로(원금 100%·레버리지 없음) 검증합니다.</p></div>");
+        html.push("    <div><h2 class=\\"text-base sm:text-lg font-extrabold text-white\\">🏆 FitValue 5대 투자 대가별 3년 복리 수익률 비교 백테스터</h2><p class=\\"text-[11px] text-slate-400 mt-0.5\\">오닐 · 린치 · 미너비니 · 리버모어 · 켄 피셔 전략을 최근 3년 실제 일봉으로(원금 100%·레버리지 없음) 검증합니다.</p></div>");
         html.push("    <div class=\\"flex items-center gap-2\\">");
         html.push("      <div class=\\"inline-flex p-1 rounded-xl bg-[#0B0F19] border border-[#1E293B] text-xs\\">");
         html.push("        <button type=\\"button\\" data-action=\\"set-bt-mode\\" data-mode=\\"PORTFOLIO\\" class=\\"px-3 py-1 rounded-lg font-bold " + (bt.mode === "PORTFOLIO" ? "bg-amber-500 text-[#0B0F19]" : "text-slate-400 hover:text-white") + "\\">전략 종목군 비교</button>");
@@ -1493,7 +1522,7 @@ full_html = f"""<!DOCTYPE html>
         if (bt.mode === "PORTFOLIO") {{
           html.push("        <button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-[#0B0F19]\\">▶ 3년 실측 실행</button>");
         }} else {{
-          html.push("        <div class=\\"flex items-center gap-2 text-xs\\"><input type=\\"text\\" data-action=\\"bt-ticker-input\\" value=\\"" + esc(bt.ticker) + "\\" placeholder=\\"티커 입력 (예: 005930, NVDA, CRWV)\\" class=\\"px-3 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] text-white w-52 outline-none\\" /><button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg font-extrabold bg-amber-500 hover:bg-amber-400 text-[#0B0F19]\\">▶ 3년 실측 실행</button></div>");
+          html.push("        <div class=\\"flex items-center gap-2 text-xs\\"><input type=\\"text\\" data-action=\\"bt-ticker-input\\" value=\\"" + esc(bt.ticker) + "\\" placeholder=\\"티커 입력 (예: 005930, AMD, NVDA)\\" class=\\"px-3 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] text-white w-52 outline-none\\" /><button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg font-extrabold bg-amber-500 hover:bg-amber-400 text-[#0B0F19]\\">▶ 3년 실측 실행</button></div>");
         }}
         html.push("      </div>");
         if (bt.mode === "PORTFOLIO") {{

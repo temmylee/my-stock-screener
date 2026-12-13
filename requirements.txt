@@ -1,4 +1,5 @@
-streamlit
-pandas
-numpy
-yfinance
+streamlit>=1.40
+yfinance>=0.2.54
+finance-datareader>=0.9.90
+pandas>=2.0
+plotly>=5.20

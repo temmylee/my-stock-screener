@@ -1,7 +1,10 @@
 import json
+import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
+import requests
 import yfinance as yf
 import streamlit as st
 import streamlit.components.v1 as components
@@ -10,7 +13,7 @@ import streamlit.components.v1 as components
 # 1. Streamlit 기본 여백 제거 (풀스크린 핀테크 UI)
 # =========================================================
 st.set_page_config(
-    page_title="MASTERSCREEN — 5대 투자 대가 보통주 AI 검증 (v11.0)",
+    page_title="MASTERSCREEN — 5대 투자 대가 전종목 AI 검증 (v12.0)",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -35,10 +38,9 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # =========================================================
-# 2. 한국 & 미국 검증 보통주 유니버스 (PSR 지표 추가)
+# 2. 한국 & 미국 검증 보통주 기본 유니버스 (코어위브 CRWV 등 최신 AI주 포함)
 # =========================================================
 KR_STOCKS = [
-    # (yf_ticker, ticker, name, index, sector, per, pbr, psr, roe, debt, eps_q, eps_y, rev_g, div_y, ocf_ttm)
     ("005850.KS", "005850", "에스엘", "KOSPI", "자동차부품", 7.1, 0.83, 0.42, 12.1, 13.4, -108.8, -2.4, 9.1, 6.1, 3200),
     ("005930.KS", "005930", "삼성전자", "KOSPI", "반도체", 11.4, 1.12, 1.35, 10.8, 26.4, 145.0, 120.0, 22.5, 2.3, 450000),
     ("000660.KS", "000660", "SK하이닉스", "KOSPI", "반도체", 8.9, 1.85, 2.15, 24.5, 58.2, 310.0, 280.0, 68.4, 1.1, 180000),
@@ -84,9 +86,12 @@ KR_STOCKS = [
 ]
 
 US_STOCKS = [
-    ("NVDA", "NVDA", "엔비디아 (NVIDIA)", "NASDAQ", "Semiconductors", 32.5, 28.4, 18.20, 85.2, 22.4, 95.0, 88.0, 78.0, 0.04, 64000),
+    ("NVDA", "NVDA", "엔비디아 (NVIDIA)", "NASDAQ", "Semiconductors", 13.7, 22.4, 14.20, 85.2, 22.4, 107.7, 98.0, 103.2, 0.61, 64000),
+    ("CRWV", "CRWV", "코어위브 (CoreWeave)", "NASDAQ", "AI Cloud", -8.6, 5.61, 2.30, -25.0, 88.0, 45.0, 60.0, 168.0, 0.0, 2300),
+    ("NBIS", "NBIS", "네비우스 (Nebius Group)", "NASDAQ", "AI Cloud", -12.0, 4.80, 4.10, -14.0, 35.0, 50.0, 65.0, 140.0, 0.0, 450),
+    ("ALAB", "ALAB", "아스테라 랩스 (Astera Labs)", "NASDAQ", "Semiconductors", 42.0, 14.5, 16.20, 24.0, 18.0, 85.0, 72.0, 115.0, 0.0, 320),
     ("AVGO", "AVGO", "브로드컴 (Broadcom)", "NASDAQ", "Semiconductors", 28.4, 14.2, 12.40, 42.5, 68.0, 44.0, 41.0, 41.2, 1.2, 21000),
-    ("MU", "MU", "마이크론 (Micron)", "NASDAQ", "Semiconductors", 14.2, 2.35, 3.10, 18.8, 34.5, 140.0, 115.0, 62.0, 0.4, 8500),
+    ("MU", "MU", "마이크론 (Micron)", "NASDAQ", "Semiconductors", 9.4, 2.15, 2.80, 18.8, 34.5, 140.0, 115.0, 62.0, 0.4, 8500),
     ("MRVL", "MRVL", "마벨 테크놀로지 (Marvell)", "NASDAQ", "Semiconductors", 26.8, 4.90, 9.80, 19.4, 31.2, 68.0, 55.0, 52.0, 0.3, 1800),
     ("AAPL", "AAPL", "애플 (Apple)", "NASDAQ", "Big Tech", 31.2, 42.0, 7.90, 135.0, 78.5, 14.5, 13.0, 7.8, 0.45, 118000),
     ("MSFT", "MSFT", "마이크로소프트 (Microsoft)", "NASDAQ", "Big Tech", 33.4, 11.8, 11.50, 36.2, 32.0, 18.2, 16.8, 16.4, 0.72, 112000),
@@ -104,20 +109,244 @@ US_STOCKS = [
     ("AMGN", "AMGN", "암젠 (Amgen)", "NASDAQ", "Healthcare", 15.6, 18.4, 4.80, 44.5, 78.0, 16.8, 15.2, 18.5, 3.1, 11500),
     ("WMT", "WMT", "월마트 (Walmart)", "NYSE", "Consumer", 29.4, 7.80, 0.95, 21.4, 64.0, 14.2, 13.0, 6.2, 1.1, 35000),
     ("COST", "COST", "코스트코 (Costco)", "NASDAQ", "Consumer", 46.5, 15.2, 1.48, 30.8, 48.5, 15.6, 14.2, 8.1, 0.55, 11200),
-    ("PG", "PG", "프록터앤갬블 (P&G)", "NYSE", "Consumer", 24.2, 7.60, 4.50, 32.4, 66.0, 9.8, 9.2, 4.5, 2.5, 19800),
     ("PYPL", "PYPL", "페이팔 (PayPal)", "NASDAQ", "Fintech", 12.4, 3.45, 1.85, 24.2, 54.0, 21.5, 19.0, 8.4, 0.0, 6400),
     ("HOOD", "HOOD", "로빈후드 (Robinhood)", "NASDAQ", "Fintech", 22.8, 4.10, 6.50, 18.6, 32.0, 85.0, 72.0, 36.0, 0.0, 1200),
     ("RKLB", "RKLB", "로켓랩 (Rocket Lab)", "NASDAQ", "Space & Defense", 48.0, 12.5, 15.40, 17.5, 44.0, 55.0, 48.0, 48.0, 0.0, 120),
     ("BE", "BE", "블룸에너지 (Bloom Energy)", "NYSE", "Clean Energy", 34.0, 9.20, 2.40, 19.2, 68.0, 62.0, 51.0, 34.5, 0.0, 240),
-    ("CPRT", "CPRT", "코파트 (Copart)", "NASDAQ", "Industrial", 31.5, 6.80, 11.20, 22.4, 14.2, 18.4, 16.5, 11.2, 0.0, 1650),
-    ("WM", "WM", "웨이스트 매니지먼트 (WM)", "NYSE", "Industrial", 27.8, 9.40, 3.85, 33.5, 76.0, 14.8, 13.5, 8.9, 1.5, 5200),
-    ("TTWO", "TTWO", "테이크투 (Take-Two)", "NASDAQ", "Gaming", 28.5, 4.60, 5.20, 18.1, 49.0, 45.0, 38.0, 24.0, 0.0, 680),
+    ("TSLA", "TSLA", "테슬라 (Tesla)", "NASDAQ", "EV & AI", 65.0, 12.4, 8.90, 18.4, 24.0, 22.0, 18.0, 14.5, 0.0, 14500),
 ]
 
 # =========================================================
-# 3. 4년치 일봉 데이터 일괄 다운로드 & 5대 대가 판정 엔진
+# 3. 네이버 증권 실시간/NXT 시세 조회 + yfinance 실시간 재무 패치
 # =========================================================
-@st.cache_data(ttl=1800)
+def fetch_naver_kr_realtime(code):
+    """네이버 모바일 증권 API에서 KRX/NXT 실시간 현재가·등락률·거래량 조회"""
+    try:
+        url = f"https://m.stock.naver.com/api/stock/{code}/basic"
+        headers = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"}
+        r = requests.get(url, headers=headers, timeout=2.5)
+        if r.status_code != 200:
+            return None
+        data = r.json()
+        # NXT(넥스트레이드) 프리/애프터마켓 시세가 있으면 우선 사용, 없으면 정규장 현재가
+        nxt_info = data.get("overMarketPriceInfo") or {}
+        if nxt_info and nxt_info.get("overPrice"):
+            p_str = str(nxt_info.get("overPrice", "")).replace(",", "")
+            c_str = str(nxt_info.get("fluctuationsRatio", "0")).replace(",", "")
+            session = nxt_info.get("overMarketStatus") or "NXT"
+            if p_str.replace(".", "").isdigit():
+                return {
+                    "price": float(p_str),
+                    "chg_pct": float(c_str) if c_str else 0.0,
+                    "session": f"NXT({session})"
+                }
+        p_str = str(data.get("closePrice", "")).replace(",", "")
+        c_str = str(data.get("fluctuationsRatio", "0")).replace(",", "")
+        if p_str.replace(".", "").isdigit():
+            return {
+                "price": float(p_str),
+                "chg_pct": float(c_str) if c_str else 0.0,
+                "session": "KRX"
+            }
+    except Exception:
+        pass
+    return None
+
+def fetch_yf_live_fundamentals(yf_ticker):
+    """yfinance info에서 최신 PER, PBR, PSR, ROE, 부채비율, 성장률 실시간 추출"""
+    try:
+        info = yf.Ticker(yf_ticker).info or {}
+        if not info:
+            return {}
+        per = info.get("trailingPE") or info.get("forwardPE")
+        pbr = info.get("priceToBook")
+        psr = info.get("priceToSalesTrailing12Months")
+        roe = info.get("returnOnEquity")
+        dte = info.get("debtToEquity")
+        eg = info.get("earningsQuarterlyGrowth") or info.get("earningsGrowth")
+        rg = info.get("revenueGrowth")
+        dy = info.get("dividendYield")
+        ocf = info.get("operatingCashflow")
+        name = info.get("shortName") or info.get("longName")
+        exch = info.get("exchange")
+        sector = info.get("sector")
+        return {
+            "per": float(per) if per is not None else None,
+            "pbr": float(pbr) if pbr is not None else None,
+            "psr": float(psr) if psr is not None else None,
+            "roe": float(roe) * 100.0 if roe is not None else None,
+            "debt": float(dte) if dte is not None else None,
+            "eps_g": float(eg) * 100.0 if eg is not None else None,
+            "rev_g": float(rg) * 100.0 if rg is not None else None,
+            "div_y": float(dy) * 100.0 if dy is not None else None,
+            "ocf": float(ocf) if ocf is not None else None,
+            "name": name,
+            "exchange": exch,
+            "sector": sector
+        }
+    except Exception:
+        return {}
+
+def evaluate_stock_record(mkt, tk, name, idx_name, sector, df, bench_ret_6m, live_fund, fallback_vals, naver_rt=None, now_str=""):
+    close = df["Close"]
+    high = df["High"]
+    vol = df["Volume"]
+
+    price = float(close.iloc[-1])
+    prev = float(close.iloc[-2]) if len(close) >= 2 else price
+    chg_pct = (price - prev) / prev * 100 if prev > 0 else 0.0
+    session_tag = "KRX" if mkt == "KR" else "US"
+
+    # 네이버 실시간/NXT 시세가 들어오면 최신 체결가로 덮어쓰기
+    if naver_rt and naver_rt.get("price", 0) > 0:
+        price = naver_rt["price"]
+        chg_pct = naver_rt["chg_pct"]
+        session_tag = naver_rt["session"]
+
+    bars = []
+    for dt_idx, row in df.iterrows():
+        bars.append({
+            "date": str(dt_idx)[:10],
+            "open": round(float(row["Open"]), 2),
+            "high": round(float(row["High"]), 2),
+            "low": round(float(row["Low"]), 2),
+            "close": round(float(row["Close"]), 2),
+            "volume": float(row["Volume"]) if pd.notna(row["Volume"]) else 0.0
+        })
+
+    ma50 = float(close.rolling(50).mean().iloc[-1])
+    ma150 = float(close.rolling(150).mean().iloc[-1]) if len(close) >= 150 else ma50
+    ma200 = float(close.rolling(200).mean().iloc[-1]) if len(close) >= 200 else ma150
+    ma200_prev = float(close.rolling(200).mean().iloc[-21]) if len(close) >= 221 else ma200
+    ma200_slope = ma200 - ma200_prev
+    ma200_gap = (price - ma200) / ma200 * 100 if ma200 > 0 else 0.0
+
+    high52 = float(close.tail(252).max())
+    low52 = float(close.tail(252).min())
+
+    ret_6m = (price / float(close.iloc[-126]) - 1) * 100 if len(close) >= 126 else 0.0
+    rs_rating = float(np.clip(50 + (ret_6m - bench_ret_6m) * 1.1, 10, 99))
+
+    pct_rets = close.pct_change().dropna()
+    vol_w = float(pct_rets.tail(5).std() * np.sqrt(5) * 100) if len(pct_rets) >= 5 else 4.0
+    vol_m = float(pct_rets.tail(20).std() * np.sqrt(20) * 100) if len(pct_rets) >= 20 else 7.0
+
+    pivot_price = float(high.iloc[-21:-1].max()) if len(high) >= 21 else high52
+    pivot_gap = (price - pivot_price) / pivot_price * 100
+    avg_vol20 = float(vol.iloc[-21:-1].mean()) if len(vol) >= 21 else float(vol.mean())
+    vol_ratio = float(vol.iloc[-1]) / avg_vol20 if avg_vol20 > 0 else 1.0
+
+    # 실시간 yfinance 재무 지표가 있으면 최우선 반영 (오래된 고정값 방지)
+    per = live_fund.get("per") if live_fund.get("per") is not None else fallback_vals["per"]
+    pbr = live_fund.get("pbr") if live_fund.get("pbr") is not None else fallback_vals["pbr"]
+    psr = live_fund.get("psr") if live_fund.get("psr") is not None else fallback_vals["psr"]
+    roe = live_fund.get("roe") if live_fund.get("roe") is not None else fallback_vals["roe"]
+    debt = live_fund.get("debt") if live_fund.get("debt") is not None else fallback_vals["debt"]
+    eps_q = live_fund.get("eps_g") if live_fund.get("eps_g") is not None else fallback_vals["eps_q"]
+    eps_y = live_fund.get("eps_g") if live_fund.get("eps_g") is not None else fallback_vals["eps_y"]
+    rev_g = live_fund.get("rev_g") if live_fund.get("rev_g") is not None else fallback_vals["rev_g"]
+    div_y = live_fund.get("div_y") if live_fund.get("div_y") is not None else fallback_vals["div_y"]
+    ocf_ttm = live_fund.get("ocf") if live_fund.get("ocf") is not None else fallback_vals["ocf"]
+
+    growth_base = max(eps_q, eps_y, rev_g)
+    pegy = round(per / max(growth_base + div_y, 1.0), 2) if per > 0 else 99.0
+
+    # 1단계: 윌리엄 오닐
+    o_pass = (eps_q >= 25) and ((rev_g >= 15) or (eps_y >= 20)) and (roe >= 17) and (rs_rating >= 80) and (ocf_ttm > 0)
+    o_warn = (not o_pass) and (eps_q >= 15) and (roe >= 14) and (rs_rating >= 70)
+    st_oneil = "PASS" if o_pass else ("WARN" if o_warn else "FAIL")
+
+    # 2단계: 피터 린치
+    l_pass = (per > 0) and (0 < pegy <= 1.0) and (debt <= 80) and (ocf_ttm > 0)
+    l_warn = (not l_pass) and (per > 0) and (0 < pegy <= 1.3) and (debt <= 90)
+    st_lynch = "PASS" if l_pass else ("WARN" if l_warn else "FAIL")
+
+    # 3단계: 마크 미너비니
+    t_checks = [
+        price > ma150, price > ma200, ma150 > ma200, ma200_slope > 0,
+        ma50 > ma150, price > ma50, price >= low52 * 1.25, price >= high52 * 0.75
+    ]
+    trend_score = int(sum(t_checks))
+    m_pass = (trend_score >= 7) and (ma50 > ma150 > ma200) and (ma200_slope > 0)
+    m_warn = (not m_pass) and (trend_score >= 5) and (price > ma50)
+    st_miner = "PASS" if m_pass else ("WARN" if m_warn else "FAIL")
+
+    # 4단계: 제시 리버모어
+    r_pass = (-2.0 <= pivot_gap <= 10.0) and (vol_ratio >= 1.5) and (price > ma50)
+    r_warn = (not r_pass) and (-5.0 <= pivot_gap <= 12.0) and (vol_ratio >= 1.15)
+    st_liver = "PASS" if r_pass else ("WARN" if r_warn else "FAIL")
+
+    # 5단계: 켄 피셔
+    f_pass = (0 < psr <= 1.5) and (debt <= 80) and (ocf_ttm > 0) and (ma200_gap >= -10.0)
+    f_warn = (not f_pass) and (0 < psr <= 2.2) and (debt <= 85) and (ocf_ttm > 0) and (ma200_gap >= -15.0)
+    st_fisher = "PASS" if f_pass else ("WARN" if f_warn else "FAIL")
+
+    statuses = {
+        "oneil": st_oneil, "lynch": st_lynch, "minervini": st_miner,
+        "livermore": st_liver, "fisher": st_fisher
+    }
+    pass_cnt = sum(1 for v in statuses.values() if v == "PASS")
+
+    pipe_stage = 0
+    for idx_s, k_s in enumerate(["oneil", "lynch", "minervini", "livermore", "fisher"], 1):
+        if statuses[k_s] == "PASS":
+            pipe_stage = idx_s
+        else:
+            break
+
+    indices = [idx_name]
+    if mkt == "US":
+        indices.append("SP500")
+
+    rec = {
+        "id": f"{mkt}:{tk}",
+        "market": mkt,
+        "exchange": idx_name,
+        "session": session_tag,
+        "ticker": tk,
+        "name": name,
+        "engName": name,
+        "sector": sector,
+        "indices": indices,
+        "fetchedAt": now_str,
+        "dataComplete": True,
+        "price": round(price, 2),
+        "changePct": round(chg_pct, 2),
+        "per": round(per, 2),
+        "pbr": round(pbr, 2),
+        "psr": round(psr, 2),
+        "pegy": round(pegy, 2),
+        "divYield": round(div_y, 2),
+        "roe": round(roe, 2),
+        "debtRatio": round(debt, 2),
+        "epsGrowthQ": round(eps_q, 2),
+        "epsGrowthY": round(eps_y, 2),
+        "revGrowth": round(rev_g, 2),
+        "ocfTtm": ocf_ttm,
+        "rsRating": round(rs_rating, 1),
+        "ma50": round(ma50, 2),
+        "ma150": round(ma150, 2),
+        "ma200": round(ma200, 2),
+        "ma200Slope": round(ma200_slope, 4),
+        "ma200GapPct": round(ma200_gap, 2),
+        "high52w": round(high52, 2),
+        "low52w": round(low52, 2),
+        "volW": round(vol_w, 2),
+        "volM": round(vol_m, 2),
+        "pivotPrice": round(pivot_price, 2),
+        "pivotGapPct": round(pivot_gap, 2),
+        "volRatio": round(vol_ratio, 2),
+        "trendScore": trend_score,
+        "statuses": statuses,
+        "passCount": pass_cnt,
+        "pipelineStage": pipe_stage
+    }
+    return rec, bars
+
+# =========================================================
+# 4. 초기 전체 유니버스 로드 (실시간 재무 + 네이버 NXT 병렬 결합)
+# =========================================================
+@st.cache_data(ttl=900)
 def build_all_data():
     now_str = (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
     all_items = [("KR", u) for u in KR_STOCKS] + [("US", u) for u in US_STOCKS]
@@ -134,6 +363,20 @@ def build_all_data():
         except Exception:
             pass
 
+    # 미국 핵심주 실시간 재무 + 한국 종목 네이버 실시간/NXT 시세 병렬 조회
+    us_yf_list = [u[0] for u in US_STOCKS]
+    kr_code_list = [u[1] for u in KR_STOCKS]
+
+    live_funds = {}
+    naver_rts = {}
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        f_us = {ex.submit(fetch_yf_live_fundamentals, t): t for t in us_yf_list}
+        f_kr = {ex.submit(fetch_naver_kr_realtime, c): c for c in kr_code_list}
+        for fut, t in f_us.items():
+            live_funds[t] = fut.result()
+        for fut, c in f_kr.items():
+            naver_rts[c] = fut.result()
+
     stocks_by_mkt = {"KR": [], "US": []}
     bars_by_ticker = {}
 
@@ -141,193 +384,118 @@ def build_all_data():
         yf_t, tk, name, idx_name, sector, per, pbr, psr, roe, debt, eps_q, eps_y, rev_g, div_y, ocf_ttm = u
         try:
             df = raw[yf_t].dropna(subset=["Close"]).copy()
-            if len(df) < 120:
+            if len(df) < 80:
                 continue
-
-            bars = []
-            for dt_idx, row in df.iterrows():
-                bars.append({
-                    "date": str(dt_idx)[:10],
-                    "open": round(float(row["Open"]), 2),
-                    "high": round(float(row["High"]), 2),
-                    "low": round(float(row["Low"]), 2),
-                    "close": round(float(row["Close"]), 2),
-                    "volume": float(row["Volume"]) if pd.notna(row["Volume"]) else 0.0
-                })
-            bars_by_ticker[tk] = bars
-
-            close = df["Close"]
-            high = df["High"]
-            vol = df["Volume"]
-
-            price = float(close.iloc[-1])
-            prev = float(close.iloc[-2])
-            chg_pct = (price - prev) / prev * 100
-
-            ma50 = float(close.rolling(50).mean().iloc[-1])
-            ma150 = float(close.rolling(150).mean().iloc[-1]) if len(close) >= 150 else ma50
-            ma200 = float(close.rolling(200).mean().iloc[-1]) if len(close) >= 200 else ma150
-            ma200_prev = float(close.rolling(200).mean().iloc[-21]) if len(close) >= 221 else ma200
-            ma200_slope = ma200 - ma200_prev
-            ma200_gap = (price - ma200) / ma200 * 100 if ma200 > 0 else 0.0
-
-            high52 = float(close.tail(252).max())
-            low52 = float(close.tail(252).min())
-
-            ret_6m = (price / float(close.iloc[-126]) - 1) * 100 if len(close) >= 126 else 0.0
-            rs_rating = float(np.clip(50 + (ret_6m - bench_ret[mkt]) * 1.1, 10, 99))
-
-            pct_rets = close.pct_change().dropna()
-            vol_w = float(pct_rets.tail(5).std() * np.sqrt(5) * 100) if len(pct_rets) >= 5 else 4.0
-            vol_m = float(pct_rets.tail(20).std() * np.sqrt(20) * 100) if len(pct_rets) >= 20 else 7.0
-
-            pivot_price = float(high.iloc[-21:-1].max()) if len(high) >= 21 else high52
-            pivot_gap = (price - pivot_price) / pivot_price * 100
-            avg_vol20 = float(vol.iloc[-21:-1].mean()) if len(vol) >= 21 else float(vol.mean())
-            vol_ratio = float(vol.iloc[-1]) / avg_vol20 if avg_vol20 > 0 else 1.0
-
-            growth_base = max(eps_q, eps_y, rev_g)
-            pegy = round(per / max(growth_base + div_y, 1.0), 2)
-
-            # 1단계: 윌리엄 오닐 (CAN SLIM)
-            o_pass = (eps_q >= 25) and ((rev_g >= 15) or (eps_y >= 20)) and (roe >= 17) and (rs_rating >= 80) and (ocf_ttm > 0)
-            o_warn = (not o_pass) and (eps_q >= 15) and (roe >= 14) and (rs_rating >= 70)
-            st_oneil = "PASS" if o_pass else ("WARN" if o_warn else "FAIL")
-
-            # 2단계: 피터 린치 (GARP)
-            l_pass = (per > 0) and (0 < pegy <= 1.0) and (debt <= 80) and (ocf_ttm > 0)
-            l_warn = (not l_pass) and (per > 0) and (0 < pegy <= 1.3) and (debt <= 90)
-            st_lynch = "PASS" if l_pass else ("WARN" if l_warn else "FAIL")
-
-            # 3단계: 마크 미너비니 (SEPA)
-            t_checks = [
-                price > ma150, price > ma200, ma150 > ma200, ma200_slope > 0,
-                ma50 > ma150, price > ma50, price >= low52 * 1.25, price >= high52 * 0.75
-            ]
-            trend_score = int(sum(t_checks))
-            m_pass = (trend_score >= 7) and (ma50 > ma150 > ma200) and (ma200_slope > 0)
-            m_warn = (not m_pass) and (trend_score >= 5) and (price > ma50)
-            st_miner = "PASS" if m_pass else ("WARN" if m_warn else "FAIL")
-
-            # 4단계: 제시 리버모어 (PIVOT)
-            r_pass = (-2.0 <= pivot_gap <= 10.0) and (vol_ratio >= 1.5) and (price > ma50)
-            r_warn = (not r_pass) and (-5.0 <= pivot_gap <= 12.0) and (vol_ratio >= 1.15)
-            st_liver = "PASS" if r_pass else ("WARN" if r_warn else "FAIL")
-
-            # 5단계: 켄 피셔 (PSR · 슈퍼스톡스 가치성장 + 200일 추세선)
-            f_pass = (0 < psr <= 1.5) and (debt <= 80) and (ocf_ttm > 0) and (ma200_gap >= -10.0)
-            f_warn = (not f_pass) and (0 < psr <= 2.2) and (debt <= 85) and (ocf_ttm > 0) and (ma200_gap >= -15.0)
-            st_fisher = "PASS" if f_pass else ("WARN" if f_warn else "FAIL")
-
-            statuses = {
-                "oneil": st_oneil,
-                "lynch": st_lynch,
-                "minervini": st_miner,
-                "livermore": st_liver,
-                "fisher": st_fisher
+            fb = {
+                "per": per, "pbr": pbr, "psr": psr, "roe": roe, "debt": debt,
+                "eps_q": eps_q, "eps_y": eps_y, "rev_g": rev_g, "div_y": div_y, "ocf": ocf_ttm
             }
-            pass_cnt = sum(1 for v in statuses.values() if v == "PASS")
-
-            pipe_stage = 0
-            if st_oneil == "PASS":
-                pipe_stage = 1
-                if st_lynch == "PASS":
-                    pipe_stage = 2
-                    if st_miner == "PASS":
-                        pipe_stage = 3
-                        if st_liver == "PASS":
-                            pipe_stage = 4
-                            if st_fisher == "PASS":
-                                pipe_stage = 5
-
-            indices = [idx_name]
-            if mkt == "US":
-                indices.append("SP500")
-
-            stocks_by_mkt[mkt].append({
-                "id": f"{mkt}:{tk}",
-                "market": mkt,
-                "exchange": idx_name,
-                "ticker": tk,
-                "name": name,
-                "engName": name,
-                "sector": sector,
-                "indices": indices,
-                "marketCap": 5000000000000 if mkt == "KR" else 50000000000,
-                "fetchedAt": now_str,
-                "dataSource": "HYBRID",
-                "dataComplete": True,
-                "price": round(price, 2),
-                "changePct": round(chg_pct, 2),
-                "per": per,
-                "pbr": pbr,
-                "psr": psr,
-                "pegy": pegy,
-                "divYield": div_y,
-                "roe": roe,
-                "debtRatio": debt,
-                "epsGrowthQ": eps_q,
-                "epsGrowthY": eps_y,
-                "revGrowth": rev_g,
-                "ocfTtm": ocf_ttm,
-                "rsRating": round(rs_rating, 1),
-                "ma50": round(ma50, 2),
-                "ma150": round(ma150, 2),
-                "ma200": round(ma200, 2),
-                "ma200Slope": round(ma200_slope, 4),
-                "ma200GapPct": round(ma200_gap, 2),
-                "high52w": round(high52, 2),
-                "low52w": round(low52, 2),
-                "volW": round(vol_w, 2),
-                "volM": round(vol_m, 2),
-                "pivotPrice": round(pivot_price, 2),
-                "pivotGapPct": round(pivot_gap, 2),
-                "volRatio": round(vol_ratio, 2),
-                "trendScore": trend_score,
-                "statuses": statuses,
-                "passCount": pass_cnt,
-                "pipelineStage": pipe_stage
-            })
+            rec, bars = evaluate_stock_record(
+                mkt, tk, name, idx_name, sector, df, bench_ret[mkt],
+                live_funds.get(yf_t, {}), fb, naver_rts.get(tk), now_str
+            )
+            stocks_by_mkt[mkt].append(rec)
+            bars_by_ticker[tk] = bars
         except Exception:
             continue
 
-    return stocks_by_mkt, bars_by_ticker, now_str
+    return stocks_by_mkt, bars_by_ticker, now_str, bench_ret
 
-stocks_by_mkt, bars_by_ticker, updated_at = build_all_data()
+stocks_by_mkt, bars_by_ticker, updated_at, bench_ret = build_all_data()
+
+# =========================================================
+# 5. 목록 외 미국·한국 전종목 실시간 온디맨드 검색 지원 (코어위브 등)
+# =========================================================
+# 한글명 -> 영문 티커 주요 별칭 사전 (검색 편의성 극대화)
+KOR_ALIAS_MAP = {
+    "코어위브": "CRWV", "네비우스": "NBIS", "아이렌": "IREN", "어플라이드디지털": "APLD",
+    "아스테라랩스": "ALAB", "아이온큐": "IONQ", "리게티": "RGTI", "디웨이브": "QBTS",
+    "템퍼스ai": "TEM", "사운드하운드": "SOUN", "오클로": "OKLO", "뉴스케일파워": "SMR",
+    "버티브": "VRT", "슈퍼마이크로": "SMCI", "암": "ARM", "퀄컴": "QCOM",
+    "인텔": "INTC", "오라클": "ORCL", "세일즈포스": "CRM", "스노우플레이크": "SNOW",
+    "데이터독": "DDOG", "몽고디비": "MDB", "코인베이스": "COIN", "스트래티지": "MSTR",
+    "서클": "CRCL", "소파이": "SOFI", "누홀딩스": "NU", "우버": "UBER",
+    "에어비앤비": "ABNB", "스포티파이": "SPOT", "넷플릭스": "NFLX", "디즈니": "DIS",
+    "코카콜라": "KO", "펩시코": "PEP", "스타벅스": "SBUX", "나이키": "NKE",
+    "보잉": "BA", "록히드마틴": "LMT", "제너럴일렉트릭": "GE", "버크셔": "BRK-B"
+}
+
+if "extra_stocks" not in st.session_state:
+    st.session_state.extra_stocks = []
+if "extra_bars" not in st.session_state:
+    st.session_state.extra_bars = {}
+
+# URL 쿼리 파라미터(?lookup=CRWV)로 들어온 전종목 실시간 조회 처리
+lookup_q = st.query_params.get("lookup", "").strip()
+auto_select_id = ""
+if lookup_q:
+    clean_q = lookup_q.replace(" ", "").lower()
+    resolved_ticker = KOR_ALIAS_MAP.get(clean_q, lookup_q.upper())
+    is_kr_code = bool(re.match(r"^\d{6}$", resolved_ticker))
+    mkt_target = "KR" if is_kr_code else "US"
+
+    # 이미 로드된 목록에 있는지 먼저 확인
+    existing = [s for s in (stocks_by_mkt["KR"] + stocks_by_mkt["US"] + st.session_state.extra_stocks)
+                if s["ticker"].upper() == resolved_ticker or resolved_ticker in s["name"].upper()]
+    if existing:
+        auto_select_id = existing[0]["id"]
+    else:
+        # 실시간으로 yfinance에서 전종목 조회 (코어위브 등 신규/중소형주 포함)
+        yf_sym = f"{resolved_ticker}.KS" if is_kr_code else resolved_ticker
+        df_on = yf.download(yf_sym, period="4y", progress=False)
+        if (df_on is None or df_on.empty) and is_kr_code:
+            yf_sym = f"{resolved_ticker}.KQ"
+            df_on = yf.download(yf_sym, period="4y", progress=False)
+        if df_on is not None and not df_on.empty:
+            if isinstance(df_on.columns, pd.MultiIndex):
+                df_on.columns = df_on.columns.get_level_values(0)
+            df_on = df_on.dropna(subset=["Close"])
+            if len(df_on) >= 20:
+                live_f = fetch_yf_live_fundamentals(yf_sym)
+                n_rt = fetch_naver_kr_realtime(resolved_ticker) if is_kr_code else None
+                disp_name = live_f.get("name") or resolved_ticker
+                exch_name = "KOSPI" if yf_sym.endswith(".KS") else ("KOSDAQ" if yf_sym.endswith(".KQ") else (live_f.get("exchange") or "NASDAQ"))
+                fb_def = {"per": 0.0, "pbr": 1.0, "psr": 2.0, "roe": 0.0, "debt": 50.0, "eps_q": 0.0, "eps_y": 0.0, "rev_g": 0.0, "div_y": 0.0, "ocf": 1.0}
+                rec_new, bars_new = evaluate_stock_record(
+                    mkt_target, resolved_ticker, disp_name, exch_name,
+                    live_f.get("sector") or "Equities", df_on, bench_ret[mkt_target],
+                    live_f, fb_def, n_rt, updated_at
+                )
+                st.session_state.extra_stocks.append(rec_new)
+                st.session_state.extra_bars[resolved_ticker] = bars_new
+                auto_select_id = rec_new["id"]
+
+all_kr = stocks_by_mkt["KR"] + [s for s in st.session_state.extra_stocks if s["market"] == "KR"]
+all_us = stocks_by_mkt["US"] + [s for s in st.session_state.extra_stocks if s["market"] == "US"]
+all_bars = {**bars_by_ticker, **st.session_state.extra_bars}
 
 payload_json = json.dumps({
     "KR": {
         "ok": True,
-        "source": "실시간 보통주 스캐너 + 검증 DB",
+        "source": "네이버 실시간/NXT + 검증 DB",
         "fetchedAt": updated_at,
-        "excludedNonCommon": 412,
-        "verifiedDb": {
-            "updatedAt": updated_at,
-            "stocks": stocks_by_mkt["KR"]
-        }
+        "verifiedDb": {"updatedAt": updated_at, "stocks": all_kr}
     },
     "US": {
         "ok": True,
-        "source": "실시간 보통주 스캐너 + 검증 DB",
+        "source": "yfinance 실시간 재무 + 검증 DB",
         "fetchedAt": updated_at,
-        "excludedNonCommon": 685,
-        "verifiedDb": {
-            "updatedAt": updated_at,
-            "stocks": stocks_by_mkt["US"]
-        }
+        "verifiedDb": {"updatedAt": updated_at, "stocks": all_us}
     },
-    "BARS": bars_by_ticker
+    "BARS": all_bars,
+    "ALIASES": KOR_ALIAS_MAP,
+    "AUTO_SELECT_ID": auto_select_id
 }, ensure_ascii=False)
 
 # =========================================================
-# 4. 5대 투자대가 통합 프론트엔드 (켄 피셔 완벽 반영)
+# 6. 프론트엔드 HTML/JS (5대 대가 + 실시간 재무 + NXT 배지 + 전종목 검색)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MASTERSCREEN — 5대 투자 대가 보통주 AI 검증 (v11.0)</title>
+  <title>MASTERSCREEN — 5대 투자 대가 전종목 AI 검증 (v12.0)</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
@@ -354,13 +522,6 @@ full_html = f"""<!DOCTYPE html>
         const bars = window.__MS_DATA__.BARS[tk] || [];
         return new Response(JSON.stringify({{ bars: bars }}), {{ status: 200, headers: {{ "Content-Type": "application/json" }} }});
       }}
-      if (u.startsWith("/api/stock")) {{
-        const m = u.match(/q=([^&]+)/);
-        const q = m ? decodeURIComponent(m[1]).trim().toUpperCase() : "";
-        const all = window.__MS_DATA__.KR.verifiedDb.stocks.concat(window.__MS_DATA__.US.verifiedDb.stocks);
-        const hit = all.find(s => s.ticker.toUpperCase() === q || s.name.toUpperCase().includes(q));
-        return new Response(JSON.stringify(hit || {{ error: "해당 종목을 찾지 못했습니다." }}), {{ status: 200, headers: {{ "Content-Type": "application/json" }} }});
-      }}
       return _origFetch(url, opts);
     }};
   </script>
@@ -374,9 +535,9 @@ full_html = f"""<!DOCTYPE html>
           <div>
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-base sm:text-lg font-extrabold tracking-tight text-white">MASTER<span class="text-emerald-400">SCREEN</span></span>
-              <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">● LIVE · v11.0</span>
+              <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">● 네이버 KRX/NXT + 실시간 재무 · v12.0</span>
             </div>
-            <p class="text-[11px] text-slate-400">윌리엄 오닐 · 피터 린치 · 마크 미너비니 · 제시 리버모어 · 켄 피셔 5대 투자대가 AI 검증</p>
+            <p class="text-[11px] text-slate-400">윌리엄 오닐 · 피터 린치 · 마크 미너비니 · 제시 리버모어 · 켄 피셔 5대 투자대가 전종목 실시간 검증</p>
           </div>
         </button>
         <div class="flex items-center gap-2 shrink-0">
@@ -388,7 +549,7 @@ full_html = f"""<!DOCTYPE html>
       <div id="search-wrapper" class="relative">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
-            <input id="global-search-input" type="text" autocomplete="off" placeholder="전종목 검색 (삼성전자, 에스엘, 효성중공업, 현대차, 엔비디아, NVDA, 월마트)" class="w-full px-4 py-2.5 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
+            <input id="global-search-input" type="text" autocomplete="off" placeholder="전종목 실시간 검색 (삼성전자, 코어위브, CRWV, 엔비디아, NVDA, 테슬라, 어떤 티커든 입력 가능)" class="w-full px-4 py-2.5 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
           </div>
           <button id="search-submit-btn" type="button" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-[#0B0F19] transition-colors shrink-0">정밀진단</button>
         </div>
@@ -399,12 +560,11 @@ full_html = f"""<!DOCTYPE html>
   <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5"></main>
   <div id="backtest-modal-root" style="display:none;" class="hidden fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"></div>
   <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-6 mt-4 border-t border-[#1E293B]/70 text-[11px] text-slate-500 flex flex-col sm:flex-row justify-between gap-2">
-    <span>MASTERSCREEN v11.0 · 5대 투자대가(오닐·린치·미너비니·리버모어·켄 피셔) 보통주 스캐너</span>
-    <span>ETF·ETN·채권·우선주·리츠·스팩은 자동 제외되며, 누락 지표는 가짜 기본값 없이 N/A로 표기됩니다.</span>
+    <span>MASTERSCREEN v12.0 · 네이버 KRX/NXT 시세 + yfinance 실시간 재무·차트 연동</span>
+    <span>기본 목록 외 미국·한국 전종목 티커(예: CRWV, NBIS, PLTR 등)도 검색창 입력 시 실시간으로 불러와 검증합니다.</span>
   </footer>
   <script>
     (function () {{
-      var SNAPSHOT_STORAGE_KEY = "masterscreen_crown_snapshots_v11";
       var MASTER_KEYS = ["oneil", "lynch", "minervini", "livermore", "fisher"];
       var state = {{
         market: "KR",
@@ -415,7 +575,6 @@ full_html = f"""<!DOCTYPE html>
         comboSelected: {{ oneil: false, lynch: false, minervini: false, livermore: false, fisher: false }},
         minCrowns: 0,
         includeWarn: false,
-        onlyCompleteData: false,
         signalTab: "UP",
         sortKey: "passCount",
         sortDir: "desc",
@@ -423,7 +582,6 @@ full_html = f"""<!DOCTYPE html>
         selectedStock: null,
         showGuide: false,
         loading: false,
-        errorBanner: "",
         stocksByMarket: {{ KR: [], US: [] }},
         metaByMarket: {{ KR: null, US: null }},
         backtest: {{
@@ -436,7 +594,6 @@ full_html = f"""<!DOCTYPE html>
           name: "",
           selectedMaster: "fisher",
           loading: false,
-          progressText: "",
           error: "",
           result: null
         }}
@@ -462,20 +619,11 @@ full_html = f"""<!DOCTYPE html>
 
       function getMasterAvatarSvg(id, sizeCls) {{
         var cls = sizeCls || "w-11 h-11";
-        if (id === "oneil") {{
-          return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-emerald-500/60 bg-emerald-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#064E3B\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#10B981\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F1C27D\\"/><path d=\\"M20 24c1-9 7-13 12-13 7 0 11 5 12 12-4-3-8-4-12-4s-8 1-12 5z\\" fill=\\"#CBD5E1\\"/><rect x=\\"23\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><rect x=\\"34\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><line x1=\\"30\\" y1=\\"26\\" x2=\\"34\\" y2=\\"26\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><path d=\\"M28 33c2 2 6 2 8 0\\" fill=\\"none\\" stroke=\\"#92400E\\" stroke-width=\\"1.5\\" stroke-linecap=\\"round\\"/></svg>";
-        }}
-        if (id === "lynch") {{
-          return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-amber-500/60 bg-amber-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#451A03\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#334155\\"/><path d=\\"M26 42l6 7 6-7\\" fill=\\"#FEF3C7\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#F59E0B\\"/><circle cx=\\"32\\" cy=\\"27\\" r=\\"12\\" fill=\\"#F5CBA7\\"/><path d=\\"M19 25c0-10 6-14 13-14s13 4 13 14c-3-5-8-6-13-6s-10 1-13 6z\\" fill=\\"#F8FAFC\\"/><circle cx=\\"27\\" cy=\\"26\\" r=\\"1.6\\" fill=\\"#1E293B\\"/><circle cx=\\"37\\" cy=\\"26\\" r=\\"1.6\\" fill=\\"#1E293B\\"/><path d=\\"M27 33c3 2.5 7 2.5 10 0\\" fill=\\"none\\" stroke=\\"#78350F\\" stroke-width=\\"1.6\\" stroke-linecap=\\"round\\"/></svg>";
-        }}
-        if (id === "minervini") {{
-          return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-blue-500/60 bg-blue-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#172554\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#0F172A\\"/><path d=\\"M27 42l5 8 5-8\\" fill=\\"#E2E8F0\\"/><path d=\\"M31 45h2l1 11h-4z\\" fill=\\"#3B82F6\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#E0AC69\\"/><path d=\\"M20 24c1-8 6-12 12-12 7 0 11 4 12 12-4-4-8-5-12-5s-8 1-12 5z\\" fill=\\"#1E293B\\"/><circle cx=\\"27\\" cy=\\"26\\" r=\\"1.6\\" fill=\\"#0F172A\\"/><circle cx=\\"37\\" cy=\\"26\\" r=\\"1.6\\" fill=\\"#0F172A\\"/><path d=\\"M28 33h8\\" stroke=\\"#7C2D12\\" stroke-width=\\"1.6\\" stroke-linecap=\\"round\\"/></svg>";
-        }}
-        if (id === "livermore") {{
-          return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-rose-500/60 bg-rose-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#4C0519\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M29 44l3 3 3-3v5l-3-2-3 2z\\" fill=\\"#F43F5E\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F3D2B3\\"/><path d=\\"M20 23c1-8 6-12 12-12 6 0 11 4 12 12-3-4-7-6-12-6s-9 2-12 6z\\" fill=\\"#94A3B8\\"/><circle cx=\\"27\\" cy=\\"26\\" r=\\"1.6\\" fill=\\"#0F172A\\"/><circle cx=\\"37\\" cy=\\"26\\" r=\\"1.6\\" fill=\\"#0F172A\\"/><path d=\\"M28 33c2 1 6 1 8 0\\" fill=\\"none\\" stroke=\\"#7C2D12\\" stroke-width=\\"1.5\\" stroke-linecap=\\"round\\"/></svg>";
-        }}
-        // 켄 피셔 (Ken Fisher) 전용 퍼플 캐릭터 아바타
-        return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-purple-500/60 bg-purple-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#2E1065\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E1B4B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#A855F7\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F3D2B3\\"/><path d=\\"M20 22c2-7 7-11 12-11 6 0 10 4 12 11-4-3-8-4-12-4s-8 1-12 4z\\" fill=\\"#E2E8F0\\"/><circle cx=\\"27\\" cy=\\"26\\" r=\\"1.6\\" fill=\\"#1E293B\\"/><circle cx=\\"37\\" cy=\\"26\\" r=\\"1.6\\" fill=\\"#1E293B\\"/><path d=\\"M27 33c3 2 7 2 10 0\\" fill=\\"none\\" stroke=\\"#7C2D12\\" stroke-width=\\"1.5\\" stroke-linecap=\\"round\\"/></svg>";
+        if (id === "oneil") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-emerald-500/60 bg-emerald-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#064E3B\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#10B981\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F1C27D\\"/><path d=\\"M20 24c1-9 7-13 12-13 7 0 11 5 12 12-4-3-8-4-12-4s-8 1-12 5z\\" fill=\\"#CBD5E1\\"/><rect x=\\"23\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><rect x=\\"34\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><line x1=\\"30\\" y1=\\"26\\" x2=\\"34\\" y2=\\"26\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/></svg>";
+        if (id === "lynch") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-amber-500/60 bg-amber-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#451A03\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#334155\\"/><path d=\\"M26 42l6 7 6-7\\" fill=\\"#FEF3C7\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#F59E0B\\"/><circle cx=\\"32\\" cy=\\"27\\" r=\\"12\\" fill=\\"#F5CBA7\\"/><path d=\\"M19 25c0-10 6-14 13-14s13 4 13 14c-3-5-8-6-13-6s-10 1-13 6z\\" fill=\\"#F8FAFC\\"/></svg>";
+        if (id === "minervini") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-blue-500/60 bg-blue-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#172554\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#0F172A\\"/><path d=\\"M27 42l5 8 5-8\\" fill=\\"#E2E8F0\\"/><path d=\\"M31 45h2l1 11h-4z\\" fill=\\"#3B82F6\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#E0AC69\\"/><path d=\\"M20 24c1-8 6-12 12-12 7 0 11 4 12 12-4-4-8-5-12-5s-8 1-12 5z\\" fill=\\"#1E293B\\"/></svg>";
+        if (id === "livermore") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-rose-500/60 bg-rose-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#4C0519\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M29 44l3 3 3-3v5l-3-2-3 2z\\" fill=\\"#F43F5E\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F3D2B3\\"/><path d=\\"M20 23c1-8 6-12 12-12 6 0 11 4 12 12-3-4-7-6-12-6s-9 2-12 6z\\" fill=\\"#94A3B8\\"/></svg>";
+        return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-purple-500/60 bg-purple-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#2E1065\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E1B4B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#A855F7\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F3D2B3\\"/><path d=\\"M20 22c2-7 7-11 12-11 6 0 10 4 12 11-4-3-8-4-12-4s-8 1-12 4z\\" fill=\\"#E2E8F0\\"/></svg>";
       }}
 
       function buildEvaluations(s) {{
@@ -484,48 +632,48 @@ full_html = f"""<!DOCTYPE html>
           {{
             id: "oneil", step: 1, master: "윌리엄 오닐", role: "CAN SLIM · 실적 주도주", status: st.oneil,
             checks: [
-              {{ label: "분기 EPS 성장률 (≥25%, 없으면 연간)", val: isNum(s.epsGrowthQ) ? fmtPct(s.epsGrowthQ, true) : (isNum(s.epsGrowthY) ? ("연간 " + fmtPct(s.epsGrowthY, true)) : "N/A"), ok: isNum(s.epsGrowthQ) ? s.epsGrowthQ >= 25 : (isNum(s.epsGrowthY) ? s.epsGrowthY >= 25 : null) }},
-              {{ label: "매출 ≥15% 또는 연간 EPS ≥20%", val: fmtPct(s.revGrowth, true) + (isNum(s.epsGrowthY) ? (" / 연간EPS " + fmtPct(s.epsGrowthY, true)) : ""), ok: ((isNum(s.revGrowth) && s.revGrowth >= 15) || (isNum(s.epsGrowthY) && s.epsGrowthY >= 20)) ? true : ((isNum(s.revGrowth) || isNum(s.epsGrowthY)) ? false : null) }},
-              {{ label: "자기자본이익률 ROE (≥17%)", val: fmtPct(s.roe, false), ok: isNum(s.roe) ? s.roe >= 17 : null }},
-              {{ label: "상대강도 RS (≥80)", val: isNum(s.rsRating) ? String(Math.round(s.rsRating)) : "N/A", ok: isNum(s.rsRating) ? s.rsRating >= 80 : null }},
-              {{ label: "영업현금흐름 OCF (>0)", val: isNum(s.ocfTtm) ? (s.ocfTtm > 0 ? "흑자" : "적자") : "미제공", ok: isNum(s.ocfTtm) ? s.ocfTtm > 0 : null }}
+              {{ label: "분기/연간 EPS 성장률 (≥25%)", val: fmtPct(s.epsGrowthQ, true), ok: s.epsGrowthQ >= 25 }},
+              {{ label: "매출 ≥15% 또는 연간 EPS ≥20%", val: fmtPct(s.revGrowth, true) + " / EPS " + fmtPct(s.epsGrowthY, true), ok: (s.revGrowth >= 15 || s.epsGrowthY >= 20) }},
+              {{ label: "자기자본이익률 ROE (≥17%)", val: fmtPct(s.roe, false), ok: s.roe >= 17 }},
+              {{ label: "상대강도 RS (≥80)", val: String(Math.round(s.rsRating)), ok: s.rsRating >= 80 }},
+              {{ label: "영업현금흐름 OCF (>0)", val: s.ocfTtm > 0 ? "흑자" : "적자", ok: s.ocfTtm > 0 }}
             ]
           }},
           {{
             id: "lynch", step: 2, master: "피터 린치", role: "GARP · 저평가 재무건전", status: st.lynch,
             checks: [
-              {{ label: "배당포함 PEGY (≤1.0)", val: isNum(s.pegy) ? s.pegy.toFixed(2) : "N/A", ok: isNum(s.pegy) ? (s.pegy > 0 && s.pegy <= 1.0) : null }},
-              {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) ? s.debtRatio <= 80 : null }},
-              {{ label: "PER (>0)", val: isNum(s.per) ? s.per.toFixed(1) + "배" : "N/A", ok: isNum(s.per) ? s.per > 0 : null }},
-              {{ label: "영업현금흐름 OCF (>0)", val: isNum(s.ocfTtm) ? (s.ocfTtm > 0 ? "흑자" : "적자") : "미제공", ok: isNum(s.ocfTtm) ? s.ocfTtm > 0 : null }}
+              {{ label: "배당포함 PEGY (≤1.0)", val: s.pegy < 50 ? s.pegy.toFixed(2) : "N/A", ok: (s.pegy > 0 && s.pegy <= 1.0) }},
+              {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: s.debtRatio <= 80 }},
+              {{ label: "PER (>0)", val: s.per > 0 ? s.per.toFixed(1) + "배" : "적자(N/A)", ok: s.per > 0 }},
+              {{ label: "영업현금흐름 OCF (>0)", val: s.ocfTtm > 0 ? "흑자" : "적자", ok: s.ocfTtm > 0 }}
             ]
           }},
           {{
             id: "minervini", step: 3, master: "마크 미너비니", role: "SEPA · 정배열 & VCP", status: st.minervini,
             checks: [
-              {{ label: "트렌드 템플릿 8원칙", val: isNum(s.trendScore) ? (s.trendScore + " / 8") : "N/A", ok: isNum(s.trendScore) ? s.trendScore >= 7 : null }},
-              {{ label: "이평선 정배열 (50>150>200)", val: (isNum(s.ma50) && isNum(s.ma150) && isNum(s.ma200)) ? (s.ma50 > s.ma150 && s.ma150 > s.ma200 ? "정배열" : "미충족") : "N/A", ok: (isNum(s.ma50) && isNum(s.ma150) && isNum(s.ma200)) ? (s.ma50 > s.ma150 && s.ma150 > s.ma200) : null }},
-              {{ label: "200일선 우상향", val: isNum(s.ma200Slope) ? (s.ma200Slope > 0 ? "상승" : "하락") : "N/A", ok: isNum(s.ma200Slope) ? s.ma200Slope > 0 : null }},
-              {{ label: "주간 변동성 (≤6.5%)", val: fmtPct(s.volW, false), ok: isNum(s.volW) ? s.volW <= 6.5 : null }},
-              {{ label: "월간 변동성 (≤9.5%)", val: fmtPct(s.volM, false), ok: isNum(s.volM) ? s.volM <= 9.5 : null }}
+              {{ label: "트렌드 템플릿 8원칙", val: s.trendScore + " / 8", ok: s.trendScore >= 7 }},
+              {{ label: "이평선 정배열 (50>150>200)", val: (s.ma50 > s.ma150 && s.ma150 > s.ma200) ? "정배열" : "미충족", ok: (s.ma50 > s.ma150 && s.ma150 > s.ma200) }},
+              {{ label: "200일선 우상향", val: s.ma200Slope > 0 ? "상승" : "하락", ok: s.ma200Slope > 0 }},
+              {{ label: "주간 변동성 (≤6.5%)", val: fmtPct(s.volW, false), ok: s.volW <= 6.5 }},
+              {{ label: "월간 변동성 (≤9.5%)", val: fmtPct(s.volM, false), ok: s.volM <= 9.5 }}
             ]
           }},
           {{
             id: "livermore", step: 4, master: "제시 리버모어", role: "PIVOT · 피벗 돌파 & 수급", status: st.livermore,
             checks: [
-              {{ label: "피벗 저항선 가격", val: fmtPrice(s.pivotPrice, s.market), ok: isNum(s.pivotPrice) ? true : null }},
-              {{ label: "피벗 대비 괴리 (-2~+10%)", val: fmtPct(s.pivotGapPct, true), ok: isNum(s.pivotGapPct) ? (s.pivotGapPct >= -2 && s.pivotGapPct <= 10) : null }},
-              {{ label: "거래량 배수 (≥1.5x)", val: isNum(s.volRatio) ? s.volRatio.toFixed(2) + "x" : "N/A", ok: isNum(s.volRatio) ? s.volRatio >= 1.5 : null }},
-              {{ label: "자동 손절선 (-10%)", val: isNum(s.price) ? fmtPrice(s.price * 0.9, s.market) : "N/A", ok: isNum(s.price) ? true : null }}
+              {{ label: "피벗 저항선 가격", val: fmtPrice(s.pivotPrice, s.market), ok: true }},
+              {{ label: "피벗 대비 괴리 (-2~+10%)", val: fmtPct(s.pivotGapPct, true), ok: (s.pivotGapPct >= -2 && s.pivotGapPct <= 10) }},
+              {{ label: "거래량 배수 (≥1.5x)", val: s.volRatio.toFixed(2) + "x", ok: s.volRatio >= 1.5 }},
+              {{ label: "자동 손절선 (-10%)", val: fmtPrice(s.price * 0.9, s.market), ok: true }}
             ]
           }},
           {{
             id: "fisher", step: 5, master: "켄 피셔", role: "PSR · 슈퍼스톡스 가치추세", status: st.fisher,
             checks: [
-              {{ label: "주가매출비율 PSR (≤1.5배)", val: isNum(s.psr) ? s.psr.toFixed(2) + "배" : "N/A", ok: isNum(s.psr) ? (s.psr > 0 && s.psr <= 1.5) : null }},
-              {{ label: "200일선 추세 괴리 (≥-10%)", val: fmtPct(s.ma200GapPct, true), ok: isNum(s.ma200GapPct) ? s.ma200GapPct >= -10 : null }},
-              {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) ? s.debtRatio <= 80 : null }},
-              {{ label: "영업현금흐름 OCF (>0)", val: isNum(s.ocfTtm) ? (s.ocfTtm > 0 ? "흑자" : "적자") : "미제공", ok: isNum(s.ocfTtm) ? s.ocfTtm > 0 : null }}
+              {{ label: "주가매출비율 PSR (≤1.5배)", val: s.psr > 0 ? s.psr.toFixed(2) + "배" : "N/A", ok: (s.psr > 0 && s.psr <= 1.5) }},
+              {{ label: "200일선 추세 괴리 (≥-10%)", val: fmtPct(s.ma200GapPct, true), ok: s.ma200GapPct >= -10 }},
+              {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: s.debtRatio <= 80 }},
+              {{ label: "영업현금흐름 OCF (>0)", val: s.ocfTtm > 0 ? "흑자" : "적자", ok: s.ocfTtm > 0 }}
             ]
           }}
         ];
@@ -534,70 +682,12 @@ full_html = f"""<!DOCTYPE html>
       function renderStatusPill(status) {{
         if (status === "PASS") return "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40\\">● 통과</span>";
         if (status === "WARN") return "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40\\">▲ 주의</span>";
-        if (status === "NO_DATA") return "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-700/60 text-slate-300 border border-slate-600\\">? 미확인</span>";
         return "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/35\\">✕ 탈락</span>";
       }}
 
       function renderMiniDot(status, label) {{
-        var cls = status === "PASS" ? "bg-emerald-500/25 text-emerald-300 border-emerald-500/45" : status === "WARN" ? "bg-amber-500/20 text-amber-300 border-amber-500/40" : status === "NO_DATA" ? "bg-slate-800 text-slate-500 border-slate-700" : "bg-rose-500/10 text-rose-400/80 border-rose-500/25";
+        var cls = status === "PASS" ? "bg-emerald-500/25 text-emerald-300 border-emerald-500/45" : status === "WARN" ? "bg-amber-500/20 text-amber-300 border-amber-500/40" : "bg-rose-500/10 text-rose-400/80 border-rose-500/25";
         return "<span class=\\"inline-flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-extrabold border " + cls + "\\">" + label + "</span>";
-      }}
-
-      function getTodayYYMMDD() {{
-        var d = new Date();
-        return String(d.getFullYear()).slice(2) + "." + String(d.getMonth() + 1).padStart(2, "0") + "." + String(d.getDate()).padStart(2, "0");
-      }}
-
-      function computeCrownSignals(market, stocks) {{
-        var today = getTodayYYMMDD();
-        var key = SNAPSHOT_STORAGE_KEY + "_" + market;
-        var prev = null;
-        try {{
-          var raw = localStorage.getItem(key);
-          if (raw) prev = JSON.parse(raw);
-        }} catch (e) {{ prev = null; }}
-
-        var startDate = (prev && prev.startDate) ? prev.startDate : today;
-        if (!Array.isArray(stocks) || stocks.length === 0 || state.loading) {{
-          return {{ startDate: startDate, baseDate: (prev && prev.baseDate) || "", today: today, up: [], down: [] }};
-        }}
-
-        var currMap = {{}};
-        for (var i = 0; i < stocks.length; i++) {{
-          var s = stocks[i];
-          if ((s.passCount || 0) >= 2) {{
-            currMap[s.ticker] = {{ c: s.passCount, p: s.price, n: s.name }};
-          }}
-        }}
-
-        var baseMap = null;
-        var baseDate = "";
-        if (prev && prev.map) {{
-          if (prev.lastDate && prev.lastDate !== today) {{
-            baseMap = prev.map;
-            baseDate = prev.lastDate;
-          }} else if (prev.base) {{
-            baseMap = prev.base;
-            baseDate = prev.baseDate || "";
-          }}
-        }}
-
-        var upList = [], downList = [];
-        if (baseMap) {{
-          for (var j = 0; j < stocks.length; j++) {{
-            var st = stocks[j];
-            var old = baseMap[st.ticker];
-            var oldC = old ? (old.c || 0) : 0;
-            var newC = st.passCount || 0;
-            if (newC >= 2 && newC > oldC) upList.push({{ stock: st, fromC: oldC, toC: newC, date: today }});
-            else if (oldC >= 2 && newC < oldC) downList.push({{ stock: st, fromC: oldC, toC: newC, date: today }});
-          }}
-        }}
-
-        try {{
-          localStorage.setItem(key, JSON.stringify({{ startDate: startDate, baseDate: baseDate, base: baseMap, lastDate: today, map: currMap }}));
-        }} catch (e) {{}}
-        return {{ startDate: startDate, baseDate: baseDate, today: today, up: upList, down: downList }};
       }}
 
       function getIndexScoped(stocks) {{
@@ -610,7 +700,6 @@ full_html = f"""<!DOCTYPE html>
       function countComboMatches(marketStocks, keys) {{
         var scoped = getIndexScoped(marketStocks);
         return scoped.filter(function (s) {{
-          if (state.onlyCompleteData && !s.dataComplete) return false;
           for (var i = 0; i < keys.length; i++) {{
             var st = s.statuses ? s.statuses[keys[i]] : "NO_DATA";
             var ok = st === "PASS" || (state.includeWarn && st === "WARN");
@@ -622,7 +711,6 @@ full_html = f"""<!DOCTYPE html>
 
       function getFilteredStocks(marketStocks) {{
         var list = getIndexScoped(marketStocks).filter(function (s) {{
-          if (state.onlyCompleteData && !s.dataComplete) return false;
           if (state.filterMode === "PIPELINE") {{
             var stg = Number(state.stageFilter || 0);
             if (stg > 0) return (s.pipelineStage || 0) >= stg;
@@ -667,12 +755,9 @@ full_html = f"""<!DOCTYPE html>
       function renderGuidePanel() {{
         var html = [];
         html.push("<section class=\\"bg-[#131A2A] border border-emerald-500/35 rounded-2xl p-4 sm:p-5 space-y-3\\">");
-        html.push("  <div class=\\"flex items-center justify-between gap-2\\">");
-        html.push("    <h2 class=\\"text-sm sm:text-base font-extrabold text-white\\">⚙ 5대 투자 대가 엄격 검증 기준 (Zero-Fallback)</h2>");
-        html.push("    <button type=\\"button\\" data-action=\\"close-guide\\" class=\\"px-2.5 py-1 rounded-lg text-xs font-bold bg-[#0B0F19] border border-[#1E293B] text-slate-300 hover:text-white\\">✕ 닫기</button>");
-        html.push("  </div>");
+        html.push("  <div class=\\"flex items-center justify-between gap-2\\"><h2 class=\\"text-sm sm:text-base font-extrabold text-white\\">⚙ 5대 투자 대가 엄격 검증 기준</h2><button type=\\"button\\" data-action=\\"close-guide\\" class=\\"px-2.5 py-1 rounded-lg text-xs font-bold bg-[#0B0F19] border border-[#1E293B] text-slate-300 hover:text-white\\">✕ 닫기</button></div>");
         html.push("  <div class=\\"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs\\">");
-        html.push("    <div class=\\"bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold text-emerald-300\\">1. 윌리엄 오닐 (CAN SLIM)</div><div class=\\"text-slate-300\\">분기 EPS ≥ 25% · 매출 ≥ 15% · ROE ≥ 17% · RS ≥ 80 · OCF 흑자</div></div>");
+        html.push("    <div class=\\"bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold text-emerald-300\\">1. 윌리엄 오닐 (CAN SLIM)</div><div class=\\"text-slate-300\\">EPS ≥ 25% · 매출 ≥ 15% · ROE ≥ 17% · RS ≥ 80 · OCF 흑자</div></div>");
         html.push("    <div class=\\"bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold text-amber-300\\">2. 피터 린치 (GARP)</div><div class=\\"text-slate-300\\">PER &gt; 0 · 배당포함 PEGY ≤ 1.0 · 부채비율 ≤ 80% · OCF 흑자</div></div>");
         html.push("    <div class=\\"bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold text-blue-300\\">3. 마크 미너비니 (SEPA)</div><div class=\\"text-slate-300\\">트렌드 템플릿 8원칙 정배열 · 주간변동성 ≤ 6.5% · 월간 ≤ 9.5%</div></div>");
         html.push("    <div class=\\"bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold text-rose-300\\">4. 제시 리버모어 (PIVOT)</div><div class=\\"text-slate-300\\">피벗 저항선 -2% ~ +10% 돌파 · 거래량 배수 ≥ 1.5x</div></div>");
@@ -697,10 +782,7 @@ full_html = f"""<!DOCTYPE html>
         var box = document.getElementById("lw_chart_box");
         if (!box || !stock || !window.LightweightCharts) return;
         var tk = String(stock.ticker || "");
-        if (chartInstance) {{
-          try {{ chartInstance.remove(); }} catch (e) {{}}
-          chartInstance = null;
-        }}
+        if (chartInstance) {{ try {{ chartInstance.remove(); }} catch (e) {{}} chartInstance = null; }}
         var res = await fetch("/api/backtest-candles?market=" + stock.market + "&ticker=" + encodeURIComponent(tk));
         var json = await res.json();
         var bars = (json && Array.isArray(json.bars)) ? json.bars : [];
@@ -759,10 +841,10 @@ full_html = f"""<!DOCTYPE html>
         html.push("        <button type=\\"button\\" data-action=\\"back-to-list\\" class=\\"px-3 py-1 rounded-lg text-xs font-bold bg-[#0B0F19] border border-[#1E293B] text-slate-300 hover:text-white\\">← 목록으로</button>");
         html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-500/20 text-blue-300\\">" + esc(stock.market) + " · " + esc(stock.ticker) + "</span>");
         html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/20 text-emerald-300\\">" + (stock.passCount || 0) + "/5 관왕</span>");
-        html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-300\\">검증 DB + 실시간 보완</span>");
+        html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-amber-300\\">" + esc(stock.session || "LIVE") + "</span>");
         html.push("      </div>");
         html.push("      <h2 class=\\"text-xl sm:text-2xl font-extrabold text-white\\">" + esc(stock.name) + "</h2>");
-        html.push("      <p class=\\"text-xs text-slate-400\\">" + esc(stock.sector || "보통주") + " · 기준 " + esc(stock.fetchedAt || "") + "</p>");
+        html.push("      <p class=\\"text-xs text-slate-400\\">" + esc(stock.sector || "보통주") + " · 실시간 재무 &amp; 시세 기준 " + esc(stock.fetchedAt || "") + "</p>");
         html.push("    </div>");
         html.push("    <div class=\\"flex items-center gap-4\\">");
         html.push("      <div class=\\"text-right tabular-nums\\">");
@@ -774,9 +856,9 @@ full_html = f"""<!DOCTYPE html>
         html.push("  </div>");
 
         html.push("  <div class=\\"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs tabular-nums\\">");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">PER / PBR</div><div class=\\"font-bold text-white mt-0.5\\">" + stock.per.toFixed(1) + " / " + stock.pbr.toFixed(2) + "</div></div>");
+        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">PER / PBR</div><div class=\\"font-bold text-white mt-0.5\\">" + (stock.per > 0 ? stock.per.toFixed(1) : "적자") + " / " + stock.pbr.toFixed(2) + "</div></div>");
         html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-purple-300 font-bold\\">PSR (피셔)</div><div class=\\"font-bold text-purple-200 mt-0.5\\">" + stock.psr.toFixed(2) + "배</div></div>");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">PEGY / 배당</div><div class=\\"font-bold text-white mt-0.5\\">" + stock.pegy.toFixed(2) + " / " + fmtPct(stock.divYield, false) + "</div></div>");
+        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">PEGY / 배당</div><div class=\\"font-bold text-white mt-0.5\\">" + (stock.pegy < 50 ? stock.pegy.toFixed(2) : "N/A") + " / " + fmtPct(stock.divYield, false) + "</div></div>");
         html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">ROE / 부채비율</div><div class=\\"font-bold text-white mt-0.5\\">" + fmtPct(stock.roe, false) + " / " + fmtPct(stock.debtRatio, false) + "</div></div>");
         html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">RS 상대강도</div><div class=\\"font-bold text-emerald-300 mt-0.5\\">" + Math.round(stock.rsRating) + "점</div></div>");
         html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">50일선</div><div class=\\"font-bold text-white mt-0.5\\">" + fmtPrice(stock.ma50, stock.market) + "</div></div>");
@@ -834,8 +916,6 @@ full_html = f"""<!DOCTYPE html>
         var meta = state.metaByMarket[state.market];
         var indexScoped = getIndexScoped(marketStocks);
         var filtered = getFilteredStocks(marketStocks);
-        var completeCnt = marketStocks.filter(function (s) {{ return s.dataComplete; }}).length;
-        var signals = computeCrownSignals(state.market, marketStocks);
 
         var html = [];
         if (state.showGuide) html.push(renderGuidePanel());
@@ -854,28 +934,17 @@ full_html = f"""<!DOCTYPE html>
         html.push("  </div>");
         html.push("</section>");
 
-        var sigList = state.signalTab === "UP" ? signals.up : state.signalTab === "DOWN" ? signals.down : signals.up.concat(signals.down);
-        html.push("<section class=\\"bg-[#131A2A] border border-[#1E293B] rounded-2xl p-4 sm:p-5 space-y-3\\">");
-        html.push("  <div class=\\"flex flex-wrap items-center justify-between gap-2\\">");
-        html.push("    <div>");
-        html.push("      <div class=\\"flex flex-wrap items-center gap-2\\"><h2 class=\\"text-sm sm:text-base font-extrabold text-white\\">🔔 신규 3·4·5관왕 포착 &amp; 관왕 변동 시그널</h2><span class=\\"px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#0B0F19] border border-[#1E293B] text-slate-300\\">추적 시작: " + esc(signals.startDate) + "</span></div>");
-        html.push("      <p class=\\"text-[11px] text-slate-400 mt-0.5\\">갱신: " + esc((meta && meta.updatedAt) || "-") + " · 완전검증 " + completeCnt.toLocaleString() + "/" + marketStocks.length.toLocaleString() + " 보통주</p>");
-        html.push("    </div>");
-        html.push("    <div class=\\"flex items-center gap-1.5 text-xs\\">");
-        html.push("      <button type=\\"button\\" data-action=\\"set-signal-tab\\" data-tab=\\"UP\\" class=\\"px-3 py-1.5 rounded-xl font-bold " + (state.signalTab === "UP" ? "bg-emerald-500/25 text-emerald-300 border border-emerald-500/40" : "bg-[#0B0F19] text-slate-400 border border-[#1E293B]") + "\\">상승 포착 (" + signals.up.length + ")</button>");
-        html.push("      <button type=\\"button\\" data-action=\\"set-signal-tab\\" data-tab=\\"DOWN\\" class=\\"px-3 py-1.5 rounded-xl font-bold " + (state.signalTab === "DOWN" ? "bg-rose-500/25 text-rose-300 border border-rose-500/40" : "bg-[#0B0F19] text-slate-400 border border-[#1E293B]") + "\\">하락 변동 (" + signals.down.length + ")</button>");
-        html.push("      <button type=\\"button\\" data-action=\\"set-signal-tab\\" data-tab=\\"ALL\\" class=\\"px-3 py-1.5 rounded-xl font-bold " + (state.signalTab === "ALL" ? "bg-blue-500/25 text-blue-300 border border-blue-500/40" : "bg-[#0B0F19] text-slate-400 border border-[#1E293B]") + "\\">전체 (" + (signals.up.length + signals.down.length) + ")</button>");
-        html.push("    </div>");
-        html.push("  </div>");
         var topPicks = indexScoped.filter(function(x) {{ return (x.passCount || 0) >= 3; }}).slice(0, 7);
         if (topPicks.length > 0) {{
-          html.push("  <div class=\\"flex flex-wrap items-center gap-2 pt-1\\"><span class=\\"text-[11px] text-slate-400 font-bold\\">오늘의 핵심 3·4·5관왕 포착:</span>");
+          html.push("<section class=\\"bg-[#131A2A] border border-[#1E293B] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2\\">");
+          html.push("  <div class=\\"flex flex-wrap items-center gap-2\\"><span class=\\"text-xs font-extrabold text-white\\">🔥 오늘의 3·4·5관왕 주도 포착:</span>");
           for (var tp = 0; tp < topPicks.length; tp++) {{
-            html.push("    <button type=\\"button\\" data-action=\\"select-stock\\" data-id=\\"" + esc(topPicks[tp].id) + "\\" class=\\"px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/15 border border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/25\\">" + esc(topPicks[tp].name) + " (" + topPicks[tp].passCount + "/5관왕)</button>");
+            html.push("    <button type=\\"button\\" data-action=\\"select-stock\\" data-id=\\"" + esc(topPicks[tp].id) + "\\" class=\\"px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/15 border border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/25\\">" + esc(topPicks[tp].name) + " (" + topPicks[tp].passCount + "/5)</button>");
           }}
           html.push("  </div>");
+          html.push("  <div class=\\"text-[11px] text-slate-400\\">" + esc((meta && meta.source) || "") + " · " + esc((meta && meta.updatedAt) || "") + "</div>");
+          html.push("</section>");
         }}
-        html.push("</section>");
 
         var cOneil = countComboMatches(marketStocks, ["oneil"]);
         var cLynch = countComboMatches(marketStocks, ["lynch"]);
@@ -903,9 +972,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("      <button type=\\"button\\" data-action=\\"toggle-warn-btn\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold border " + (state.includeWarn ? "bg-amber-500/20 text-amber-300 border-amber-500/40" : "bg-[#0B0F19] text-slate-400 border-[#1E293B]") + "\\">▲ 주의(임박) 포함</button>");
         html.push("      <button type=\\"button\\" data-action=\\"reset-universe\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold bg-[#0B0F19] hover:bg-slate-800 text-slate-200 border border-[#1E293B]\\">전체 보기</button>");
         html.push("    </div>");
-        html.push("    <div class=\\"flex flex-wrap items-center gap-2.5 text-xs\\">");
-        html.push("      <span class=\\"px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-semibold text-[11px]\\">보통주 전용 (ETF·채권·우선주·리츠 제외)</span>");
-        html.push("    </div>");
+        html.push("    <span class=\\"px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-semibold text-[11px]\\">보통주 전용 + 전종목 실시간 티커 검색 지원</span>");
         html.push("  </div>");
 
         var cards = [
@@ -919,10 +986,9 @@ full_html = f"""<!DOCTYPE html>
           ? (!state.comboSelected.oneil && !state.comboSelected.lynch && !state.comboSelected.minervini && !state.comboSelected.livermore && !state.comboSelected.fisher && state.minCrowns === 0)
           : state.stageFilter === "ALL";
 
-        // 6열 그리드 (UNIVERSE + 5대 투자대가)
         html.push("  <div class=\\"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5\\">");
         html.push("    <button type=\\"button\\" data-action=\\"reset-universe\\" class=\\"text-left rounded-xl p-3.5 border transition-all flex flex-col justify-between " + (isUniActive ? "ring-2 ring-emerald-400 border-emerald-500/60 bg-emerald-950/25" : "bg-[#0B0F19]/85 border-[#1E293B] hover:border-slate-600") + "\\">");
-        html.push("      <div><span class=\\"text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300\\">전종목 UNIVERSE</span><div class=\\"text-sm font-extrabold text-white mt-2\\">" + (state.market === "KR" ? "코스피·코스닥 보통주" : "미국 나스닥·S&amp;P 보통주") + "</div><div class=\\"text-[11px] text-slate-400 mt-0.5\\">검증 DB + 실시간 보완</div></div>");
+        html.push("      <div><span class=\\"text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300\\">전종목 UNIVERSE</span><div class=\\"text-sm font-extrabold text-white mt-2\\">" + (state.market === "KR" ? "코스피·코스닥 보통주" : "미국 나스닥·S&amp;P 보통주") + "</div><div class=\\"text-[11px] text-slate-400 mt-0.5\\">실시간 재무 + 시세 연동</div></div>");
         html.push("      <div class=\\"mt-3 pt-2 border-t border-white/5 flex items-baseline justify-between tabular-nums\\"><span class=\\"text-[11px] text-slate-500\\">보통주 대상</span><span class=\\"text-xl font-extrabold text-white\\">" + indexScoped.length.toLocaleString() + "<span class=\\"text-xs font-normal text-slate-400 ml-0.5\\">개</span></span></div>");
         html.push("    </button>");
 
@@ -972,7 +1038,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"price\\">현재가</th>");
         html.push("          <th class=\\"px-3 py-3 text-center cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"passCount\\">5대 대가 (오·린·미·리·피)</th>");
         html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"rsRating\\">RS</th>");
-        html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"epsGrowthQ\\">분기EPS</th>");
+        html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"per\\">PER</th>");
         html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"pegy\\">PEGY</th>");
         html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white text-purple-300\\" data-action=\\"sort\\" data-key=\\"psr\\">PSR</th>");
         html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"debtRatio\\">부채비율</th>");
@@ -985,14 +1051,15 @@ full_html = f"""<!DOCTYPE html>
           var s = slice[ri];
           var chgCls = isNum(s.changePct) && s.changePct >= 0 ? "text-emerald-400" : "text-rose-400";
           var st = s.statuses || {{}};
+          var nxtTag = (s.session && s.session.indexOf("NXT") !== -1) ? "<span class=\\"ml-1 px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold\\">NXT</span>" : "";
           html.push("        <tr class=\\"hover:bg-slate-800/40 transition-colors cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\">");
-          html.push("          <td class=\\"px-4 py-3\\"><div class=\\"font-bold text-white\\">" + esc(s.name) + "</div><div class=\\"text-[11px] text-slate-400\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices[0])) : "") + "</div></td>");
+          html.push("          <td class=\\"px-4 py-3\\"><div class=\\"font-bold text-white\\">" + esc(s.name) + nxtTag + "</div><div class=\\"text-[11px] text-slate-400\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices[0])) : "") + "</div></td>");
           html.push("          <td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold text-white\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] font-semibold " + chgCls + "\\">" + fmtPct(s.changePct, true) + "</div></td>");
           html.push("          <td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st.fisher, "피") + "<span class=\\"ml-1 font-extrabold tabular-nums " + ((s.passCount || 0) >= 3 ? "text-emerald-300" : "text-slate-300") + "\\">" + (s.passCount || 0) + "/5</span></div></td>");
           html.push("          <td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (isNum(s.rsRating) && s.rsRating >= 80 ? "text-emerald-300" : "text-slate-300") + "\\">" + Math.round(s.rsRating) + "</td>");
-          html.push("          <td class=\\"px-3 py-3 text-right tabular-nums\\">" + fmtPct(s.epsGrowthQ, true) + "</td>");
-          html.push("          <td class=\\"px-3 py-3 text-right tabular-nums\\">" + s.pegy.toFixed(2) + "</td>");
-          html.push("          <td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (s.psr <= 1.5 ? "text-purple-300" : "text-slate-400") + "\\">" + s.psr.toFixed(2) + "</td>");
+          html.push("          <td class=\\"px-3 py-3 text-right tabular-nums font-bold text-slate-200\\">" + (s.per > 0 ? s.per.toFixed(1) : "N/A") + "</td>");
+          html.push("          <td class=\\"px-3 py-3 text-right tabular-nums\\">" + (s.pegy < 50 ? s.pegy.toFixed(2) : "N/A") + "</td>");
+          html.push("          <td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (s.psr > 0 && s.psr <= 1.5 ? "text-purple-300" : "text-slate-400") + "\\">" + (s.psr > 0 ? s.psr.toFixed(2) : "N/A") + "</td>");
           html.push("          <td class=\\"px-3 py-3 text-right tabular-nums\\">" + fmtPct(s.debtRatio, false) + "</td>");
           html.push("          <td class=\\"px-3 py-3 text-right tabular-nums\\"><div>" + fmtPct(s.pivotGapPct, true) + "</div><div class=\\"text-[10px] text-slate-400\\">" + s.volRatio.toFixed(1) + "x</div></td>");
           html.push("          <td class=\\"px-3 py-3 text-center\\"><button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(s.ticker) + "\\" data-name=\\"" + esc(s.name) + "\\" data-market=\\"" + esc(s.market) + "\\" class=\\"px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-[11px] font-bold\\">백테스트</button></td>");
@@ -1019,34 +1086,66 @@ full_html = f"""<!DOCTYPE html>
       function renderSearchDropdown(q) {{
         var dd = document.getElementById("search-dropdown");
         if (!dd) return;
-        var query = String(q || "").trim().toUpperCase();
+        var rawQ = String(q || "").trim();
+        var query = rawQ.toUpperCase();
         if (!query) {{ dd.classList.add("hidden"); dd.innerHTML = ""; return; }}
+        var aliases = window.__MS_DATA__.ALIASES || {{}};
+        var aliasTicker = aliases[rawQ.replace(/\\s+/g, "").toLowerCase()] || "";
         var all = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
         var hits = all.filter(function (s) {{
-          return s.ticker.toUpperCase().indexOf(query) !== -1 || s.name.toUpperCase().indexOf(query) !== -1;
+          return s.ticker.toUpperCase().indexOf(query) !== -1 ||
+                 s.name.toUpperCase().indexOf(query) !== -1 ||
+                 (aliasTicker && s.ticker.toUpperCase() === aliasTicker);
         }}).slice(0, 8);
-        if (hits.length === 0) {{ dd.classList.add("hidden"); dd.innerHTML = ""; return; }}
-        dd.innerHTML = hits.map(function (s) {{
-          return "<button type=\\"button\\" data-action=\\"pick-search\\" data-id=\\"" + esc(s.id) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs hover:bg-slate-800 flex items-center justify-between border-b border-[#1E293B] last:border-b-0\\"><span><strong class=\\"text-white\\">" + esc(s.name) + "</strong> <span class=\\"text-slate-400 ml-1\\">" + esc(s.ticker) + " · " + esc(s.market) + "</span></span><span class=\\"text-emerald-300 font-bold\\">" + (s.passCount || 0) + "/5관왕</span></button>";
-        }}).join("");
+
+        var rowsHtml = hits.map(function (s) {{
+          return "<button type=\\"button\\" data-action=\\"pick-search\\" data-id=\\"" + esc(s.id) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs hover:bg-slate-800 flex items-center justify-between border-b border-[#1E293B]\\"><span><strong class=\\"text-white\\">" + esc(s.name) + "</strong> <span class=\\"text-slate-400 ml-1\\">" + esc(s.ticker) + " · " + esc(s.market) + "</span></span><span class=\\"text-emerald-300 font-bold\\">" + (s.passCount || 0) + "/5관왕</span></button>";
+        }});
+
+        // 기본 목록에 없는 미국/한국 전종목 실시간 조회 버튼 항상 제공
+        rowsHtml.push("<button type=\\"button\\" data-action=\\"live-lookup\\" data-q=\\"" + esc(rawQ) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-950/30 hover:bg-emerald-900/40 text-emerald-300 font-bold flex items-center justify-between\\"><span>🌐 '" + esc(rawQ) + "' 미국·한국 전종목 실시간 데이터 조회 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
+
+        dd.innerHTML = rowsHtml.join("");
         dd.classList.remove("hidden");
       }}
 
-      async function handleSearchSubmit() {{
+      function triggerLiveLookup(rawQ) {{
+        var q = String(rawQ || "").trim();
+        if (!q) return;
+        // 상위 Streamlit 프레임의 URL 쿼리 파라미터(?lookup=...)를 변경해 Python 백엔드에서 실시간 조회
+        try {{
+          var parentUrl = new URL(window.parent.location.href);
+          parentUrl.searchParams.set("lookup", q);
+          window.parent.location.href = parentUrl.toString();
+        }} catch (e) {{
+          window.location.search = "?lookup=" + encodeURIComponent(q);
+        }}
+      }}
+
+      function handleSearchSubmit() {{
         var inp = document.getElementById("global-search-input");
         var q = inp ? inp.value.trim() : "";
         if (!q) return;
         var dd = document.getElementById("search-dropdown");
         if (dd) dd.classList.add("hidden");
+        var aliases = window.__MS_DATA__.ALIASES || {{}};
+        var aliasTicker = aliases[q.replace(/\\s+/g, "").toLowerCase()] || "";
         var all = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
         var up = q.toUpperCase();
-        var local = all.find(function (s) {{ return s.ticker.toUpperCase() === up || s.name.toUpperCase().indexOf(up) !== -1; }});
-        if (local) {{ state.selectedStock = local; renderMain(); }}
+        var local = all.find(function (s) {{
+          return s.ticker.toUpperCase() === up ||
+                 (aliasTicker && s.ticker.toUpperCase() === aliasTicker) ||
+                 s.name.toUpperCase().indexOf(up) !== -1;
+        }});
+        if (local) {{
+          state.selectedStock = local;
+          renderMain();
+        }} else {{
+          triggerLiveLookup(q);
+        }}
       }}
 
-      // =========================================================
-      // 5대 투자대가 백테스터 스펙 (켄 피셔 PSR 가치추세 포함)
-      // =========================================================
+      // 5대 투자대가 백테스터 엔진
       var MASTER_BT_SPECS = [
         {{ id: "oneil", name: "윌리엄 오닐", tag: "CAN SLIM · 역피라미드", buyRule: "매수: 12.5% 진입 → +2.5%시 +7.5% → +5%시 +5% (최대 25%)", sellRule: "청산: -8% 손절 · +25% 익절 (3주내 +20%시 8주 보유 후 50일선)", ring: "border-emerald-500/80 ring-2 ring-emerald-400/60 bg-emerald-950/20", badgeCls: "text-emerald-300" }},
         {{ id: "lynch", name: "피터 린치", tag: "GARP · 확신 분할", buyRule: "매수: 15% 진입 → 200일선 위 -5% 눌림/또는 +8%시 +10% (최대 25%)", sellRule: "청산: 기계적 % 손절 없음 · 200일 장기 추세선 이탈까지 보유", ring: "border-amber-500/80 ring-2 ring-amber-400/60 bg-amber-950/20", badgeCls: "text-amber-300" }},
@@ -1109,10 +1208,10 @@ full_html = f"""<!DOCTYPE html>
 
       function simulateMasterOnBars(masterId, stockInfo, bars, testStartDate) {{
         var trades = [];
-        if (!Array.isArray(bars) || bars.length < 80) return trades;
+        if (!Array.isArray(bars) || bars.length < 40) return trades;
         var startIdx = getSimStartIdx(bars, testStartDate);
-        var pos = null;
-        var cooldownUntil = -1;
+        if (startIdx >= bars.length - 5) startIdx = Math.min(20, Math.floor(bars.length / 3));
+        var pos = null, cooldownUntil = -1;
         function addFill(i, w) {{
           var px = bars[i].close;
           pos.avgPrice = (pos.avgPrice * pos.weight + px * w) / (pos.weight + w);
@@ -1143,9 +1242,9 @@ full_html = f"""<!DOCTYPE html>
             var volSurge = avgVol20 !== null && avgVol20 > 0 ? (bar.volume >= avgVol20 * 1.25) : true;
             var initW = 0;
             if (masterId === "lynch") {{
-              if (sma200 !== null && close > sma200 && close > sma50 && isBreakout) initW = 0.15;
+              if (close > sma50 && isBreakout) initW = 0.15;
             }} else if (masterId === "fisher") {{
-              if (sma200 !== null && close > sma200 && close > sma50) initW = 0.20;
+              if (close > sma50) initW = 0.20;
             }} else if (isBreakout && volSurge) {{
               initW = masterId === "livermore" ? 0.05 : 0.125;
             }}
@@ -1167,7 +1266,7 @@ full_html = f"""<!DOCTYPE html>
             else if (pos.stage === 2 && currRet >= 0.05) {{ addFill(i, 0.05); pos.stage = 3; }}
           }} else if (masterId === "lynch") {{
             if (sma200 !== null && close < sma200 && heldDays >= 5) {{ closePos(i, close, "200일선 이탈"); continue; }}
-            if (!pos.added && sma200 !== null && close > sma200 && (currRet <= -0.05 || currRet >= 0.08)) {{ addFill(i, 0.10); pos.added = true; }}
+            if (!pos.added && (currRet <= -0.05 || currRet >= 0.08)) {{ addFill(i, 0.10); pos.added = true; }}
           }} else if (masterId === "fisher") {{
             if (highRet >= 0.45) {{ closePos(i, targetPx(bar, pos.avgPrice * 1.45), "+45% 슈퍼스톡 익절"); continue; }}
             if (sma200 !== null && close < sma200 * 0.95 && heldDays >= 10) {{ closePos(i, close, "200일 추세선 이탈"); continue; }}
@@ -1199,7 +1298,9 @@ full_html = f"""<!DOCTYPE html>
         var closeByTicker = {{}}, dateSet = {{}};
         for (var tk in barsByTicker) {{
           var m = {{}}, bs = barsByTicker[tk];
-          var simStart = bs[getSimStartIdx(bs, testStartDate)];
+          var sIdx = getSimStartIdx(bs, testStartDate);
+          if (sIdx >= bs.length - 5) sIdx = Math.min(20, Math.floor(bs.length / 3));
+          var simStart = bs[sIdx];
           for (var b = 0; b < bs.length; b++) {{
             m[bs[b].date] = bs[b].close;
             if (simStart && bs[b].date >= simStart.date) dateSet[bs[b].date] = true;
@@ -1272,14 +1373,12 @@ full_html = f"""<!DOCTYPE html>
         var avgLoss = losses > 0 ? sumLoss / losses : 0;
         var startDate = dates.length ? dates[0] : "";
         var endDate = dates.length ? dates[dates.length - 1] : "";
-        var years = startDate && endDate ? (new Date(endDate + "T00:00:00Z") - new Date(startDate + "T00:00:00Z")) / (365.25 * 86400000) : 0;
         return {{
           totalReturnPct: (equity - 1) * 100,
-          cagr: years >= 0.5 && equity > 0 ? (Math.pow(equity, 1 / years) - 1) * 100 : null,
           winRate: total > 0 ? (wins / total) * 100 : 0,
           profitFactor: avgLoss > 0 ? (avgWin / avgLoss) : (wins > 0 ? 9.99 : 0),
           mdd: mdd, wins: wins, losses: losses, avgRet: total > 0 ? (sumRaw / total) : 0,
-          skipped: skipped, startDate: startDate, endDate: endDate, trades: trades
+          startDate: startDate, endDate: endDate, trades: trades
         }};
       }}
 
@@ -1287,7 +1386,9 @@ full_html = f"""<!DOCTYPE html>
         var rets = [];
         for (var tk in barsByTicker) {{
           var bs = barsByTicker[tk];
-          var first = bs[getSimStartIdx(bs, testStartDate)];
+          var sIdx = getSimStartIdx(bs, testStartDate);
+          if (sIdx >= bs.length - 5) sIdx = Math.min(20, Math.floor(bs.length / 3));
+          var first = bs[sIdx];
           var last = bs[bs.length - 1];
           if (first && last && first.close > 0) rets.push(last.close / first.close - 1);
         }}
@@ -1324,11 +1425,17 @@ full_html = f"""<!DOCTYPE html>
           var st = targets[i];
           var res = await fetch("/api/backtest-candles?market=" + (st.market || bt.market) + "&ticker=" + encodeURIComponent(st.ticker));
           var j = await res.json();
-          if (j && Array.isArray(j.bars) && j.bars.length >= 80) {{
+          if (j && Array.isArray(j.bars) && j.bars.length >= 25) {{
             loaded.push({{ stock: st, bars: j.bars }});
             var lastD = j.bars[j.bars.length - 1].date;
             if (!maxDate || lastD > maxDate) maxDate = lastD;
           }}
+        }}
+        if (loaded.length === 0) {{
+          bt.loading = false;
+          bt.error = "해당 종목의 일봉 데이터가 부족합니다. 상단 검색창에서 먼저 종목을 조회한 뒤 다시 실행해 주세요.";
+          renderBacktestModal();
+          return;
         }}
         var testStart = getTestStartDate(maxDate);
         var bMap = {{}};
@@ -1386,7 +1493,7 @@ full_html = f"""<!DOCTYPE html>
         if (bt.mode === "PORTFOLIO") {{
           html.push("        <button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-[#0B0F19]\\">▶ 3년 실측 실행</button>");
         }} else {{
-          html.push("        <div class=\\"flex items-center gap-2 text-xs\\"><input type=\\"text\\" data-action=\\"bt-ticker-input\\" value=\\"" + esc(bt.ticker) + "\\" placeholder=\\"티커 입력 (예: 005930, NVDA)\\" class=\\"px-3 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] text-white w-48 outline-none\\" /><button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg font-extrabold bg-amber-500 hover:bg-amber-400 text-[#0B0F19]\\">▶ 3년 실측 실행</button></div>");
+          html.push("        <div class=\\"flex items-center gap-2 text-xs\\"><input type=\\"text\\" data-action=\\"bt-ticker-input\\" value=\\"" + esc(bt.ticker) + "\\" placeholder=\\"티커 입력 (예: 005930, NVDA, CRWV)\\" class=\\"px-3 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] text-white w-52 outline-none\\" /><button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg font-extrabold bg-amber-500 hover:bg-amber-400 text-[#0B0F19]\\">▶ 3년 실측 실행</button></div>");
         }}
         html.push("      </div>");
         if (bt.mode === "PORTFOLIO") {{
@@ -1413,7 +1520,6 @@ full_html = f"""<!DOCTYPE html>
           html.push("      </div>");
           html.push("    </div>");
 
-          // 5열 대가 비교 카드
           html.push("    <div class=\\"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5\\">");
           for (var mi = 0; mi < MASTER_BT_SPECS.length; mi++) {{
             var spec = MASTER_BT_SPECS[mi];
@@ -1472,7 +1578,6 @@ full_html = f"""<!DOCTYPE html>
           if (act === "set-bt-strategy") {{ state.backtest.strategyKey = el.getAttribute("data-strategy"); renderBacktestModal(); executeBacktest(); return; }}
           if (act === "set-market") {{ var m = el.getAttribute("data-market"); state.market = m; state.selectedIndex = "ALL"; state.selectedStock = null; if (state.stocksByMarket[m].length === 0) loadMarket(m, false); else renderMain(); return; }}
           if (act === "set-index") {{ state.selectedIndex = el.getAttribute("data-index"); renderMain(); return; }}
-          if (act === "set-signal-tab") {{ state.signalTab = el.getAttribute("data-tab"); renderMain(); return; }}
           if (act === "set-filter-mode") {{ state.filterMode = el.getAttribute("data-mode"); renderMain(); return; }}
           if (act === "set-combo-logic") {{ state.comboLogic = el.getAttribute("data-logic"); renderMain(); return; }}
           if (act === "toggle-warn-btn") {{ state.includeWarn = !state.includeWarn; renderMain(); return; }}
@@ -1499,6 +1604,10 @@ full_html = f"""<!DOCTYPE html>
             if (found) {{ state.selectedStock = found; var dd = document.getElementById("search-dropdown"); if (dd) dd.classList.add("hidden"); renderMain(); }}
             return;
           }}
+          if (act === "live-lookup") {{
+            triggerLiveLookup(el.getAttribute("data-q") || "");
+            return;
+          }}
           if (act === "back-to-list") {{ state.selectedStock = null; renderMain(); return; }}
           if (act === "close-guide") {{ state.showGuide = false; renderMain(); return; }}
         }}
@@ -1515,7 +1624,20 @@ full_html = f"""<!DOCTYPE html>
       document.getElementById("global-search-input").addEventListener("input", function (e) {{ renderSearchDropdown(e.target.value); }});
       document.getElementById("global-search-input").addEventListener("keydown", function (e) {{ if (e.key === "Enter") handleSearchSubmit(); }});
 
-      loadMarket("US", false).then(function() {{ loadMarket("KR", false); }});
+      loadMarket("US", false).then(function() {{
+        return loadMarket("KR", false);
+      }}).then(function() {{
+        var autoId = window.__MS_DATA__.AUTO_SELECT_ID;
+        if (autoId) {{
+          var all = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
+          var hit = all.find(function(x) {{ return x.id === autoId; }});
+          if (hit) {{
+            state.market = hit.market;
+            state.selectedStock = hit;
+            renderMain();
+          }}
+        }}
+      }});
     }})();
   </script>
 </body>

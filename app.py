@@ -3,13 +3,14 @@ import streamlit.components.v1 as components
 import pandas as pd
 import numpy as np
 import yfinance as yf
+import plotly.graph_objects as go
 from datetime import datetime, timedelta
 
 # =========================================================
-# 1. 페이지 설정 및 MASTERSCREEN 다크 핀테크 CSS
+# 1. 페이지 설정 및 정제된 다크 핀테크 디자인 시스템
 # =========================================================
 st.set_page_config(
-    page_title="Charles_MASTERSCREEN PRO",
+    page_title="MASTERSCREEN PRO · 4대 투자대가 검증 엔진",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -17,225 +18,209 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    /* 전체 배경 및 기본 여백 */
+    @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
+
+    html, body, [class*="css"] {
+        font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
     .stApp {
-        background-color: #0b0f17;
-        color: #e2e8f0;
+        background-color: #090d16;
+        color: #f1f5f9;
     }
     .block-container {
-        padding-top: 1.1rem;
-        padding-bottom: 2.5rem;
-        max-width: 1440px;
+        padding-top: 1.2rem;
+        padding-bottom: 3rem;
+        max-width: 1400px;
     }
     header[data-testid="stHeader"] { background: transparent; }
 
-    /* 상단 네비게이션 헤더 */
-    .ms-topbar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 10px 4px 14px 4px;
-        border-bottom: 1px solid #1e293b;
-        margin-bottom: 14px;
+    /* Streamlit 기본 버튼 커스터마이징 */
+    div.stButton > button {
+        background-color: #131b2e;
+        color: #e2e8f0;
+        border: 1px solid #1e293b;
+        border-radius: 8px;
+        font-weight: 600;
+        font-size: 0.84rem;
+        padding: 0.45rem 0.85rem;
+        transition: all 0.15s ease;
     }
-    .ms-logo-wrap { display: flex; align-items: center; gap: 12px; }
-    .ms-badge {
+    div.stButton > button:hover {
+        background-color: #1e293b;
+        border-color: #10b981;
+        color: #ffffff;
+    }
+    div.stButton > button[kind="primary"] {
         background: linear-gradient(135deg, #10b981, #059669);
-        color: #04130d;
-        font-weight: 900;
-        font-size: 1.05rem;
-        padding: 7px 11px;
-        border-radius: 9px;
-        letter-spacing: -0.5px;
-    }
-    .ms-title {
-        font-size: 1.35rem;
+        color: #03150e;
+        border: none;
         font-weight: 800;
-        color: #f8fafc;
-        letter-spacing: 0.4px;
     }
+    div.stButton > button[kind="primary"]:hover {
+        filter: brightness(1.08);
+    }
+
+    /* 배지 및 태그 */
     .ms-live-pill {
-        background-color: rgba(16, 185, 129, 0.14);
-        border: 1px solid rgba(16, 185, 129, 0.4);
+        background-color: rgba(16, 185, 129, 0.12);
+        border: 1px solid rgba(16, 185, 129, 0.35);
         color: #34d399;
         font-size: 0.72rem;
         font-weight: 700;
         padding: 3px 9px;
         border-radius: 999px;
+        vertical-align: middle;
         margin-left: 8px;
-    }
-    .ms-subtitle {
-        font-size: 0.78rem;
-        color: #64748b;
-        margin-top: 2px;
-    }
-
-    /* 알림 / 안내 배너 */
-    .ms-notice {
-        background-color: #111827;
-        border: 1px solid #1f2937;
-        border-radius: 10px;
-        padding: 12px 16px;
-        margin: 10px 0 16px 0;
-        font-size: 0.84rem;
-        color: #94a3b8;
-    }
-    .ms-notice strong { color: #f8fafc; }
-
-    /* 4대 대가 카드 그리드 */
-    .master-card {
-        background-color: #111827;
-        border: 1px solid #1f2937;
-        border-radius: 12px;
-        padding: 16px;
-        height: 100%;
-        transition: all 0.2s ease;
-    }
-    .master-card-active {
-        background-color: #0f2922;
-        border: 1.5px solid #10b981;
-        box-shadow: 0 0 18px rgba(16, 185, 129, 0.14);
-    }
-    .mc-step { font-size: 0.74rem; font-weight: 700; margin-bottom: 3px; }
-    .mc-name { font-size: 1.12rem; font-weight: 800; color: #f8fafc; margin-bottom: 4px; }
-    .mc-desc { font-size: 0.78rem; color: #94a3b8; line-height: 1.4; min-height: 34px; }
-    .mc-rule { font-size: 0.72rem; color: #64748b; margin-top: 6px; font-family: monospace; }
-    .mc-footer {
-        display: flex;
-        justify-content: space-between;
-        align-items: baseline;
-        margin-top: 14px;
-        padding-top: 10px;
-        border-top: 1px solid #1e293b;
-    }
-    .mc-count { font-size: 1.45rem; font-weight: 800; color: #f8fafc; }
-
-    /* 종목 상세 헤더 카드 */
-    .detail-header-card {
-        background-color: #111827;
-        border: 1px solid #1e293b;
-        border-radius: 12px;
-        padding: 18px 22px;
-        margin-bottom: 14px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
     }
     .tag-pill {
         display: inline-block;
         padding: 3px 9px;
         border-radius: 6px;
-        font-size: 0.75rem;
+        font-size: 0.74rem;
         font-weight: 700;
         margin-right: 6px;
     }
-    .tag-blue { background: rgba(59, 130, 246, 0.18); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35); }
-    .tag-green { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .tag-blue { background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3); }
+    .tag-green { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
+    .tag-gold { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); }
     .tag-gray { background: #1e293b; color: #94a3b8; }
 
-    /* 8대 핵심 지표 미니 박스 */
-    .kpi-mini {
-        background-color: #111827;
-        border: 1px solid #1f2937;
+    /* 시그널 배너 */
+    .ms-banner {
+        background: linear-gradient(90deg, #111827 0%, #0f172a 100%);
+        border: 1px solid #1e293b;
+        border-left: 4px solid #10b981;
         border-radius: 10px;
-        padding: 11px 13px;
-        margin-bottom: 10px;
+        padding: 13px 18px;
+        margin: 12px 0 18px 0;
+        font-size: 0.85rem;
     }
-    .kpi-label { font-size: 0.72rem; color: #64748b; margin-bottom: 4px; }
+
+    /* 4대 대가 전략 카드 */
+    .master-card {
+        background-color: #0f1624;
+        border: 1px solid #1e293b;
+        border-radius: 12px;
+        padding: 16px;
+        min-height: 168px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+    }
+    .master-card-active {
+        background: linear-gradient(180deg, rgba(16, 185, 129, 0.11) 0%, #0f1624 100%);
+        border: 1.5px solid #10b981;
+    }
+
+    /* 종목 리스트 행 카드 (엑셀 표 대체) */
+    .stock-row-card {
+        background-color: #0f1624;
+        border: 1px solid #1e293b;
+        border-radius: 10px;
+        padding: 12px 16px;
+        margin-bottom: 8px;
+        transition: border-color 0.15s ease;
+    }
+    .stock-row-card:hover {
+        border-color: #334155;
+    }
+    .m-chip-on {
+        display: inline-block;
+        background: rgba(16, 185, 129, 0.16);
+        color: #34d399;
+        border: 1px solid rgba(16, 185, 129, 0.35);
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 6px;
+        margin-right: 4px;
+    }
+    .m-chip-off {
+        display: inline-block;
+        background: #131b2e;
+        color: #475569;
+        border: 1px solid #1e293b;
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 6px;
+        margin-right: 4px;
+    }
+
+    /* 상세 화면 KPI 미니 박스 */
+    .kpi-mini {
+        background-color: #0f1624;
+        border: 1px solid #1e293b;
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 12px;
+    }
+    .kpi-label { font-size: 0.73rem; color: #64748b; margin-bottom: 4px; }
     .kpi-val { font-size: 0.98rem; font-weight: 800; color: #f8fafc; }
 
-    /* 4대 대가 체크리스트 카드 */
+    /* 상세 화면 4대 대가 검증 카드 */
     .audit-card {
-        background-color: #111827;
+        background-color: #0f1624;
+        border: 1px solid #1e293b;
         border-radius: 12px;
         padding: 16px 18px;
         margin-bottom: 14px;
-        border: 1px solid #1f2937;
     }
-    .audit-pass { border-left: 4px solid #10b981; }
-    .audit-fail { border-left: 4px solid #ef4444; }
+    .audit-pass { border-top: 3px solid #10b981; }
+    .audit-fail { border-top: 3px solid #ef4444; }
     .audit-row {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        background-color: #0b0f17;
+        background-color: #090d16;
         padding: 8px 12px;
         border-radius: 7px;
         margin-top: 7px;
         font-size: 0.82rem;
     }
-    .badge-pass {
-        background: rgba(16, 185, 129, 0.16);
-        color: #34d399;
-        border: 1px solid rgba(16, 185, 129, 0.4);
-        padding: 2px 10px;
-        border-radius: 999px;
-        font-size: 0.75rem;
-        font-weight: 700;
-    }
-    .badge-fail {
-        background: rgba(239, 68, 68, 0.16);
-        color: #f87171;
-        border: 1px solid rgba(239, 68, 68, 0.4);
-        padding: 2px 10px;
-        border-radius: 999px;
-        font-size: 0.75rem;
-        font-weight: 700;
-    }
 
-    /* 백테스터 카드 */
+    /* 백테스터 전략 비교 카드 (들여쓰기 버그 방지용 단일 라인 구조) */
     .bt-card {
-        background-color: #111827;
-        border: 1px solid #1f2937;
+        background-color: #0f1624;
+        border: 1px solid #1e293b;
         border-radius: 12px;
-        padding: 16px;
-        height: 100%;
+        padding: 18px;
+        margin-bottom: 10px;
     }
-    .bt-card-top { border: 1.5px solid #f59e0b; }
-    .bt-stat-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 6px;
-        margin-top: 12px;
-    }
-    .bt-stat-box {
-        background-color: #0b0f17;
-        border-radius: 7px;
-        padding: 7px 6px;
-        text-align: center;
+    .bt-card-top {
+        border: 1.5px solid #f59e0b;
+        background: linear-gradient(180deg, rgba(245, 158, 11, 0.08) 0%, #0f1624 100%);
     }
 </style>
 """, unsafe_allow_html=True)
 
 # =========================================================
-# 2. 세션 상태 초기화
+# 2. 세션 상태 관리
 # =========================================================
-if "page_mode" not in st.session_state:
-    st.session_state.page_mode = "SCREEN"  # SCREEN | DETAIL | BACKTEST
-if "market" not in st.session_state:
-    st.session_state.market = "KR"
-if "sub_market" not in st.session_state:
-    st.session_state.sub_market = "전체"
-if "combo_mode" not in st.session_state:
-    st.session_state.combo_mode = "자유 조합 (멀티 선택)"
-if "logic_op" not in st.session_state:
-    st.session_state.logic_op = "AND 모두충족"
-if "selected_masters" not in st.session_state:
-    st.session_state.selected_masters = ["oneil", "lynch"]
-if "detail_ticker" not in st.session_state:
+defaults = {
+    "page_mode": "SCREEN",       # SCREEN | DETAIL | BACKTEST
+    "market": "KR",
+    "sub_market": "전체",
+    "combo_mode": "자유 조합 (멀티 선택)",
+    "logic_op": "AND 모두충족",
+    "selected_masters": ["oneil", "lynch"],
+    "detail_ticker": None,
+    "bt_scope": "전략 종목군 비교",
+    "bt_single_ticker": None,
+    "show_rules": False,
+}
+for k, v in defaults.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
+
+def go_home():
+    st.session_state.page_mode = "SCREEN"
     st.session_state.detail_ticker = None
-if "bt_scope" not in st.session_state:
-    st.session_state.bt_scope = "전략 종목군 비교"
-if "bt_single_ticker" not in st.session_state:
-    st.session_state.bt_single_ticker = None
-if "show_rules_modal" not in st.session_state:
-    st.session_state.show_rules_modal = False
 
 # =========================================================
-# 3. 한국 & 미국 검증 유니버스 (해외 IP 차단 없는 yfinance 전용)
+# 3. 한국 & 미국 검증 유니버스
 # =========================================================
 KR_STOCKS = [
-    # (yf_ticker, code, name, sub_market, sector, per, pbr, roe, debt_ratio, eps_g, rev_g, div_y, ocf_pos)
     ("005850.KS", "005850", "에스엘", "KOSPI", "자동차부품", 7.1, 0.83, 12.1, 13.4, -2.4, 9.1, 6.1, True),
     ("005930.KS", "005930", "삼성전자", "KOSPI", "반도체", 11.4, 1.12, 10.8, 26.4, 145.0, 22.5, 2.3, True),
     ("000660.KS", "000660", "SK하이닉스", "KOSPI", "반도체", 8.9, 1.85, 24.5, 58.2, 310.0, 68.4, 1.1, True),
@@ -312,7 +297,7 @@ US_STOCKS = [
 ]
 
 # =========================================================
-# 4. 3년 일봉 데이터 일괄 수집 & 4대 대가 판정 + 3년 백테스트 엔진
+# 4. 3년 일봉 데이터 수집 및 4대 대가 검증 엔진
 # =========================================================
 @st.cache_data(ttl=1800)
 def build_master_database(market="KR"):
@@ -326,14 +311,11 @@ def build_master_database(market="KR"):
         } for u in universe
     }
 
-    # 벤치마크(RS 상대강도 계산용)
     bench_ticker = "^KS11" if market == "KR" else "^GSPC"
-    all_dl = tickers + [bench_ticker]
-    raw = yf.download(all_dl, period="3y", group_by="ticker", threads=True, progress=False)
+    raw = yf.download(tickers + [bench_ticker], period="3y", group_by="ticker", threads=True, progress=False)
     if raw is None or raw.empty:
         return [], {}
 
-    # 벤치마크 6개월 수익률
     bench_ret_6m = 0.0
     try:
         b_df = raw[bench_ticker].dropna(subset=["Close"])
@@ -342,22 +324,15 @@ def build_master_database(market="KR"):
     except Exception:
         pass
 
-    records = []
-    hist_map = {}
-
+    records, hist_map = [], {}
     for t in tickers:
         try:
             df = raw[t].dropna(subset=["Close"]).copy()
             if len(df) < 200:
                 continue
 
-            close = df["Close"]
-            high = df["High"]
-            low = df["Low"]
-            volume = df["Volume"]
-
-            curr = float(close.iloc[-1])
-            prev = float(close.iloc[-2])
+            close, high, volume = df["Close"], df["High"], df["Volume"]
+            curr, prev = float(close.iloc[-1]), float(close.iloc[-2])
             chg_pct = (curr - prev) / prev * 100
 
             df["MA20"] = close.rolling(20).mean()
@@ -365,7 +340,6 @@ def build_master_database(market="KR"):
             df["MA150"] = close.rolling(150).mean()
             df["MA200"] = close.rolling(200).mean()
 
-            ma20 = float(df["MA20"].iloc[-1])
             ma50 = float(df["MA50"].iloc[-1])
             ma150 = float(df["MA150"].iloc[-1])
             ma200 = float(df["MA200"].iloc[-1])
@@ -374,23 +348,18 @@ def build_master_database(market="KR"):
             high_52w = float(close.tail(252).max())
             low_52w = float(close.tail(252).min())
 
-            # RS 상대강도 점수 (1~99)
             stock_ret_6m = (curr / float(close.iloc[-126]) - 1) * 100 if len(close) >= 126 else 0.0
-            rel_perf = stock_ret_6m - bench_ret_6m
-            rs_score = int(np.clip(50 + rel_perf * 1.1, 10, 99))
+            rs_score = int(np.clip(50 + (stock_ret_6m - bench_ret_6m) * 1.1, 10, 99))
 
-            # 피봇 저항선 (직전 20일 고점) 및 거래량 배수
             pivot_price = float(high.iloc[-21:-1].max())
             pivot_gap = (curr - pivot_price) / pivot_price * 100
             vol_avg20 = float(volume.iloc[-21:-1].mean())
             vol_mult = float(volume.iloc[-1]) / vol_avg20 if vol_avg20 > 0 else 1.0
 
             m = meta[t]
-            pegy = round(m["per"] / max(m["eps_g"] + m["div_y"], 1.0), 2) if m["eps_g"] > 0 else round(m["per"] / max(m["rev_g"] + m["div_y"], 1.0), 2)
+            growth_base = max(m["eps_g"], m["rev_g"])
+            pegy = round(m["per"] / max(growth_base + m["div_y"], 1.0), 2)
 
-            # -------------------------------------------------
-            # 4대 투자대가 개별 기준 판정 (스크린샷 2 기준 그대로 구현)
-            # -------------------------------------------------
             # 1단계: 윌리엄 오닐 (CAN SLIM)
             o_c1 = m["eps_g"] >= 25.0
             o_c2 = (m["rev_g"] >= 15.0) or (m["eps_g"] >= 20.0)
@@ -406,62 +375,34 @@ def build_master_database(market="KR"):
             l_c4 = m["ocf_pos"]
             pass_lynch = l_c1 and l_c2 and l_c3 and l_c4
 
-            # 3단계: 마크 미너비니 (SEPA 8원칙 핵심)
+            # 3단계: 마크 미너비니 (SEPA)
             sepa_checks = [
-                curr > ma150,
-                curr > ma200,
-                ma150 > ma200,
-                ma200 > ma200_prev20,
-                ma50 > ma150,
-                curr > ma50,
-                curr >= low_52w * 1.25,
-                curr >= high_52w * 0.75
+                curr > ma150, curr > ma200, ma150 > ma200, ma200 > ma200_prev20,
+                ma50 > ma150, curr > ma50, curr >= low_52w * 1.25, curr >= high_52w * 0.75
             ]
             sepa_score = sum(sepa_checks)
             pass_minervini = (sepa_score >= 6) and (ma50 > ma150 > ma200) and (ma200 > ma200_prev20)
 
-            # 4단계: 제시 리버모어 (PIVOT 돌파 & 수급)
+            # 4단계: 제시 리버모어 (PIVOT)
             r_c1 = -3.0 <= pivot_gap <= 10.0
             r_c2 = vol_mult >= 1.5
             r_c3 = curr > ma50
             pass_livermore = r_c1 and r_c2 and r_c3
 
             crowns = sum([pass_oneil, pass_lynch, pass_minervini, pass_livermore])
-
             hist_map[m["code"]] = df
+
             records.append({
-                "yf_ticker": t,
-                "code": m["code"],
-                "name": m["name"],
-                "market": market,
-                "sub_market": m["sub_market"],
-                "sector": m["sector"],
-                "curr": curr,
-                "chg_pct": chg_pct,
-                "per": m["per"],
-                "pbr": m["pbr"],
-                "pegy": pegy,
-                "div_y": m["div_y"],
-                "roe": m["roe"],
-                "debt": m["debt"],
-                "eps_g": m["eps_g"],
-                "rev_g": m["rev_g"],
-                "ocf_pos": m["ocf_pos"],
-                "rs": rs_score,
-                "ma50": ma50,
-                "ma150": ma150,
-                "ma200": ma200,
-                "ma200_up": ma200 > ma200_prev20,
-                "high_52w": high_52w,
-                "low_52w": low_52w,
-                "pivot_price": pivot_price,
-                "pivot_gap": pivot_gap,
-                "vol_mult": vol_mult,
-                "sepa_score": sepa_score,
-                "pass_oneil": pass_oneil,
-                "pass_lynch": pass_lynch,
-                "pass_minervini": pass_minervini,
-                "pass_livermore": pass_livermore,
+                "yf_ticker": t, "code": m["code"], "name": m["name"],
+                "market": market, "sub_market": m["sub_market"], "sector": m["sector"],
+                "curr": curr, "chg_pct": chg_pct,
+                "per": m["per"], "pbr": m["pbr"], "pegy": pegy, "div_y": m["div_y"],
+                "roe": m["roe"], "debt": m["debt"], "rs": rs_score,
+                "ma50": ma50, "ma150": ma150, "ma200": ma200,
+                "high_52w": high_52w, "low_52w": low_52w,
+                "pivot_price": pivot_price, "pivot_gap": pivot_gap, "vol_mult": vol_mult,
+                "pass_oneil": pass_oneil, "pass_lynch": pass_lynch,
+                "pass_minervini": pass_minervini, "pass_livermore": pass_livermore,
                 "crowns": crowns,
                 "checks": {
                     "oneil": [
@@ -495,7 +436,7 @@ def build_master_database(market="KR"):
     return records, hist_map
 
 # =========================================================
-# 5. 실제 3년 일봉 기반 4대 투자대가 전략 백테스터 엔진
+# 5. 실제 3년 일봉 기반 4대 투자대가 백테스터 + 수익률 곡선 산출
 # =========================================================
 def run_3yr_backtest(stock_list, hist_map):
     if not stock_list:
@@ -503,63 +444,61 @@ def run_3yr_backtest(stock_list, hist_map):
 
     strategies = {
         "oneil": {
-            "name": "윌리엄 오닐", "tag": "CAN SLIM · 역피라미드",
-            "buy_rule": "매수: 50일선 위 돌파 진입 → 수익 +2.5%·+7.5% 시 분할 불타기",
+            "name": "윌리엄 오닐", "tag": "CAN SLIM · 역피라미드", "color": "#10b981",
+            "buy_rule": "매수: 50일선 돌파 진입 → +2.5%·+7.5% 시 분할 불타기",
             "sell_rule": "청산: -8% 손절 · +25% 익절 (또는 50일선 이탈)"
         },
         "lynch": {
-            "name": "피터 린치", "tag": "GARP · 확신 분할",
+            "name": "피터 린치", "tag": "GARP · 확신 분할", "color": "#f59e0b",
             "buy_rule": "매수: 200일선 위 -5% 눌림목 분할 진입",
-            "sell_rule": "청산: 기계적 손절 없음 · 200일 장기 추세선 이탈 시 청산"
+            "sell_rule": "청산: 기계적 손절 없음 · 200일 추세선 이탈 시 청산"
         },
         "minervini": {
-            "name": "마크 미너비니", "tag": "SEPA · 2단 파일럿",
-            "buy_rule": "매수: 50>150>200 정배열 초입 파일럿 진입 → +4% 상승 시 불타기",
-            "sell_rule": "청산: -7% 타이트 손절 · +15% 도달 시 본절(0%) 보호 · 20일선 이탈"
+            "name": "마크 미너비니", "tag": "SEPA · 2단 파일럿", "color": "#3b82f6",
+            "buy_rule": "매수: 50>150>200 정배열 초입 진입 → +4% 상승 시 불타기",
+            "sell_rule": "청산: -7% 타이트 손절 · +15% 시 본절(0%) 보호 · 20일선 이탈"
         },
         "livermore": {
-            "name": "제시 리버모어", "tag": "원전 3단 프로빙",
-            "buy_rule": "매수: 20일 피봇 돌파 + 거래량 1.5x 정찰병 진입 → +3%·+10% 불타기",
+            "name": "제시 리버모어", "tag": "원전 3단 프로빙", "color": "#ef4444",
+            "buy_rule": "매수: 20일 피봇 돌파 + 거래량 1.5x 정찰병 → +3%·+10% 불타기",
             "sell_rule": "청산: -10% 엄격 손절 · 고점 대비 -12% 추적손절 또는 50일선 이탈"
         }
     }
 
-    # 단순 보유(Buy & Hold) 평균 수익률 계산
-    bh_returns = []
+    bh_returns, bh_curves = [], []
+    ref_dates = None
     for s in stock_list:
         df = hist_map.get(s["code"])
         if df is not None and len(df) > 200:
-            bh_ret = (float(df["Close"].iloc[-1]) / float(df["Close"].iloc[200]) - 1) * 100
-            bh_returns.append(bh_ret)
+            sub = df["Close"].iloc[200:]
+            bh_returns.append((float(sub.iloc[-1]) / float(sub.iloc[0]) - 1) * 100)
+            bh_curves.append((sub.values / float(sub.iloc[0]) - 1) * 100)
+            if ref_dates is None or len(sub.index) < len(ref_dates):
+                ref_dates = sub.index
+
     avg_bh = round(float(np.mean(bh_returns)), 1) if bh_returns else 0.0
+    bh_curve_avg = None
+    if bh_curves:
+        m_len = min(len(c) for c in bh_curves)
+        bh_curve_avg = np.mean([c[-m_len:] for c in bh_curves], axis=0)
+        ref_dates = ref_dates[-m_len:]
 
     bt_results = {}
     for key, meta in strategies.items():
-        all_trades = []
-        equity_curves = []
-
+        all_trades, equity_curves = [], []
         for s in stock_list:
             df = hist_map.get(s["code"])
             if df is None or len(df) < 220:
                 continue
 
-            closes = df["Close"].values
-            highs = df["High"].values
-            vols = df["Volume"].values
-            ma20 = df["MA20"].values
-            ma50 = df["MA50"].values
-            ma150 = df["MA150"].values
-            ma200 = df["MA200"].values
+            closes, highs, vols = df["Close"].values, df["High"].values, df["Volume"].values
+            ma20, ma50, ma150, ma200 = df["MA20"].values, df["MA50"].values, df["MA150"].values, df["MA200"].values
 
-            cash = 1.0
-            shares = 0.0
-            entry_price = 0.0
-            peak_price = 0.0
+            cash, shares, entry_price, peak_price = 1.0, 0.0, 0.0, 0.0
             eq = []
 
             for i in range(200, len(closes)):
-                c = closes[i]
-                prev_c = closes[i - 1]
+                c, prev_c = closes[i], closes[i - 1]
                 vol_avg = np.mean(vols[i - 20:i]) if i >= 20 else vols[i]
                 piv20 = np.max(highs[i - 20:i]) if i >= 20 else highs[i]
 
@@ -575,10 +514,7 @@ def run_3yr_backtest(stock_list, hist_map):
                         signal = (c > piv20) and (vols[i] >= vol_avg * 1.4) and (c > ma50[i])
 
                     if signal:
-                        shares = cash / c
-                        cash = 0.0
-                        entry_price = c
-                        peak_price = c
+                        shares, cash, entry_price, peak_price = cash / c, 0.0, c, c
                 else:
                     peak_price = max(peak_price, c)
                     ret_now = (c / entry_price) - 1.0
@@ -595,34 +531,32 @@ def run_3yr_backtest(stock_list, hist_map):
                         exit_sig = (ret_now <= -0.10) or (c <= peak_price * 0.88) or (c < ma50[i])
 
                     if exit_sig or i == len(closes) - 1:
-                        cash = shares * c
-                        shares = 0.0
+                        cash, shares = shares * c, 0.0
                         all_trades.append({
-                            "종목": s["name"],
+                            "종목명": s["name"],
+                            "청산일": str(df.index[i])[:10],
                             "수익률(%)": round(ret_now * 100, 2)
                         })
 
                 eq.append(cash + shares * c)
-
             if eq:
                 equity_curves.append(eq)
 
-        # 포트폴리오 평균 복리 수익률 및 MDD 산출
         if equity_curves:
             min_len = min(len(e) for e in equity_curves)
-            aligned = np.array([e[-min_len:] for e in equity_curves])
-            port_curve = np.mean(aligned, axis=0)
+            port_curve = np.mean([e[-min_len:] for e in equity_curves], axis=0)
             total_ret = (port_curve[-1] - 1.0) * 100
             cagr = ((port_curve[-1]) ** (1 / 3.0) - 1.0) * 100
             running_max = np.maximum.accumulate(port_curve)
             mdd = np.min((port_curve - running_max) / running_max) * 100
+            pct_curve = (port_curve - 1.0) * 100
         else:
-            total_ret, cagr, mdd = 0.0, 0.0, 0.0
+            total_ret, cagr, mdd, pct_curve = 0.0, 0.0, 0.0, None
 
         wins = [t["수익률(%)"] for t in all_trades if t["수익률(%)"] > 0]
         losses = [abs(t["수익률(%)"]) for t in all_trades if t["수익률(%)"] <= 0]
         win_rate = (len(wins) / len(all_trades) * 100) if all_trades else 0.0
-        profit_factor = (np.mean(wins) / np.mean(losses)) if (wins and losses and np.mean(losses) > 0) else (2.5 if wins else 0.0)
+        pf = (np.mean(wins) / np.mean(losses)) if (wins and losses and np.mean(losses) > 0) else (2.5 if wins else 0.0)
         avg_trade = np.mean([t["수익률(%)"] for t in all_trades]) if all_trades else 0.0
 
         bt_results[key] = {
@@ -631,44 +565,37 @@ def run_3yr_backtest(stock_list, hist_map):
             "cagr": round(cagr, 1),
             "mdd": round(mdd, 1),
             "win_rate": round(win_rate, 1),
-            "pf": round(profit_factor, 2),
+            "pf": round(pf, 2),
             "wins": len(wins),
             "losses": len(losses),
             "avg_trade": round(avg_trade, 1),
+            "curve": pct_curve,
             "trades": all_trades
         }
 
-    # 1위 전략 찾기
     best_key = max(bt_results.keys(), key=lambda k: bt_results[k]["total_ret"])
-    return {"avg_bh": avg_bh, "best_key": best_key, "strategies": bt_results}
+    return {
+        "avg_bh": avg_bh,
+        "bh_curve": bh_curve_avg,
+        "dates": ref_dates,
+        "best_key": best_key,
+        "strategies": bt_results
+    }
 
 # =========================================================
-# 6. TradingView 임베드 위젯 렌더러 (스크린샷 1·3 구현)
+# 6. TradingView 임베드 차트 렌더러
 # =========================================================
 def render_tradingview_chart(stock):
     tv_symbol = f"KRX:{stock['code']}" if stock["market"] == "KR" else f"{stock['sub_market']}:{stock['code']}"
     ext_url = f"https://finance.naver.com/item/main.naver?code={stock['code']}" if stock["market"] == "KR" else f"https://finance.yahoo.com/quote/{stock['code']}"
     ext_label = "네이버 증권 ↗" if stock["market"] == "KR" else "Yahoo Finance ↗"
 
-    st.markdown(f"""
-    <div style="display:flex; justify-content:space-between; align-items:center; background:#111827; padding:10px 16px; border-radius:10px 10px 0 0; border:1px solid #1f2937; border-bottom:none;">
-        <div>
-            <span style="font-weight:800; color:#f8fafc; font-size:0.92rem;">📈 일봉 차트 (TradingView 차트 엔진)</span>
-            <span style="background:#1e293b; color:#94a3b8; font-size:0.75rem; padding:2px 8px; border-radius:5px; margin-left:8px;">{tv_symbol}</span>
-            <span style="font-size:0.75rem; color:#facc15; margin-left:12px;">— 50일선</span>
-            <span style="font-size:0.75rem; color:#c084fc; margin-left:8px;">— 150일선</span>
-            <span style="font-size:0.75rem; color:#4ade80; margin-left:8px;">— 200일선</span>
-        </div>
-        <div>
-            <a href="https://www.tradingview.com/chart/?symbol={tv_symbol}" target="_blank" style="background:#1e293b; color:#cbd5e1; text-decoration:none; padding:4px 10px; border-radius:6px; font-size:0.76rem; margin-right:6px;">TradingView 크게 보기 ↗</a>
-            <a href="{ext_url}" target="_blank" style="background:#1e293b; color:#cbd5e1; text-decoration:none; padding:4px 10px; border-radius:6px; font-size:0.76rem;">{ext_label}</a>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    header_html = f'<div style="display:flex;justify-content:space-between;align-items:center;background:#0f1624;padding:11px 16px;border-radius:10px 10px 0 0;border:1px solid #1e293b;border-bottom:none;"><div><span style="font-weight:800;color:#f8fafc;font-size:0.92rem;">📈 일봉 차트 (TradingView 차트 엔진)</span><span style="background:#1e293b;color:#94a3b8;font-size:0.75rem;padding:2px 8px;border-radius:5px;margin-left:8px;">{tv_symbol}</span><span style="font-size:0.75rem;color:#facc15;margin-left:12px;">— 50일선</span><span style="font-size:0.75rem;color:#c084fc;margin-left:8px;">— 150일선</span><span style="font-size:0.75rem;color:#4ade80;margin-left:8px;">— 200일선</span></div><div><a href="https://www.tradingview.com/chart/?symbol={tv_symbol}" target="_blank" style="background:#1e293b;color:#cbd5e1;text-decoration:none;padding:4px 10px;border-radius:6px;font-size:0.76rem;margin-right:6px;">TradingView 크게 보기 ↗</a><a href="{ext_url}" target="_blank" style="background:#1e293b;color:#cbd5e1;text-decoration:none;padding:4px 10px;border-radius:6px;font-size:0.76rem;">{ext_label}</a></div></div>'
+    st.markdown(header_html, unsafe_allow_html=True)
 
     tv_html = f"""
-    <div class="tradingview-widget-container" style="height:470px;width:100%;border:1px solid #1f2937;border-radius:0 0 10px 10px;overflow:hidden;">
-      <div id="tv_chart_box" style="height:470px;width:100%;"></div>
+    <div style="height:460px;width:100%;border:1px solid #1e293b;border-radius:0 0 10px 10px;overflow:hidden;">
+      <div id="tv_chart_box" style="height:460px;width:100%;"></div>
       <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
       <script type="text/javascript">
       new TradingView.widget({{
@@ -679,42 +606,35 @@ def render_tradingview_chart(stock):
         "theme": "dark",
         "style": "1",
         "locale": "kr",
-        "toolbar_bg": "#0b0f17",
+        "toolbar_bg": "#090d16",
         "enable_publishing": false,
         "hide_top_toolbar": false,
         "save_image": false,
-        "studies": [
-          "MASimple@tv-basicstudies"
-        ],
+        "studies": ["MASimple@tv-basicstudies"],
         "container_id": "tv_chart_box"
       }});
       </script>
     </div>
     """
-    components.html(tv_html, height=480)
+    components.html(tv_html, height=470)
 
 # =========================================================
-# 7. 상단 네비게이션 바 & 통합 검색바 (모든 화면 공통)
+# 7. 상단 네비게이션 바 (MASTERSCREEN 클릭 시 즉시 홈 복귀)
 # =========================================================
 now_kst = (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
 
-nav_l, nav_r = st.columns([3.5, 1.3])
+nav_l, nav_r = st.columns([3.6, 1.4])
 with nav_l:
-    st.markdown(f"""
-    <div class="ms-logo-wrap">
-        <div class="ms-badge">MS</div>
-        <div>
-            <div>
-                <span class="ms-title">MASTERSCREEN</span>
-                <span class="ms-live-pill">● LIVE · v10.5</span>
-            </div>
-            <div class="ms-subtitle">윌리엄 오닐 · 피터 린치 · 마크 미너비니 · 제시 리버모어 4대 투자대가 실시간 검증 엔진</div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    logo_c1, logo_c2 = st.columns([1.45, 2.55])
+    with logo_c1:
+        if st.button("🟩 MASTERSCREEN", key="home_logo_btn", use_container_width=True, help="메인 스크리닝 홈으로 돌아가기"):
+            go_home()
+            st.rerun()
+    with logo_c2:
+        st.markdown('<div style="padding-top:5px;"><span class="ms-live-pill">● LIVE · v11.0</span> <span style="font-size:0.78rem;color:#64748b;margin-left:6px;">오닐 · 린치 · 미너비니 · 리버모어 4대 투자대가 실시간 검증</span></div>', unsafe_allow_html=True)
 
 with nav_r:
-    b1, b2, b3 = st.columns([1.2, 1.2, 0.7])
+    b1, b2, b3 = st.columns([1.3, 1.2, 0.6])
     with b1:
         if st.button("📊 백테스트", use_container_width=True):
             st.session_state.page_mode = "BACKTEST"
@@ -722,13 +642,13 @@ with nav_r:
             st.rerun()
     with b2:
         if st.button("ℹ️ 4대 기준", use_container_width=True):
-            st.session_state.show_rules_modal = not st.session_state.show_rules_modal
+            st.session_state.show_rules = not st.session_state.show_rules
     with b3:
-        if st.button("🔄", use_container_width=True, help="데이터 새로고침"):
+        if st.button("🔄", use_container_width=True, help="실시간 시세 새로고침"):
             st.cache_data.clear()
             st.rerun()
 
-if st.session_state.show_rules_modal:
+if st.session_state.show_rules:
     st.info("""
     **📚 4대 투자대가 핵심 검증 기준 요약**
     * **1단계 · 윌리엄 오닐 (CAN SLIM):** 분기/연간 EPS ≥ 25%, 매출 ≥ 15% 또는 EPS ≥ 20%, ROE ≥ 17%, 상대강도 RS ≥ 80, 영업현금흐름 흑자
@@ -737,7 +657,6 @@ if st.session_state.show_rules_modal:
     * **4단계 · 제시 리버모어 (PIVOT):** 20일 피봇 저항선 돌파(-3% ~ +10%) + 거래량 20일 평균 대비 1.5배 이상 + 50일선 상회
     """)
 
-# 데이터 로드
 with st.spinner("실시간 시세 및 4대 투자대가 지표 검증 중..."):
     kr_records, kr_hist = build_master_database("KR")
     us_records, us_hist = build_master_database("US")
@@ -746,71 +665,49 @@ all_records = kr_records + us_records
 all_hist = {**kr_hist, **us_hist}
 
 # 상단 통합 검색바
-s_col1, s_col2 = st.columns([4.5, 1])
+s_col1, s_col2 = st.columns([4.6, 1])
 with s_col1:
-    search_list = ["종목 선택..."] + [
+    search_list = ["종목명 또는 티커를 선택하세요..."] + [
         f"{r['name']} ({r['code']}) · [{'KR' if r['market']=='KR' else 'US'} · {r['crowns']}/4 관왕]"
         for r in all_records
     ]
-    picked = st.selectbox(
-        "전종목 검색",
-        options=search_list,
-        index=0,
-        label_visibility="collapsed",
-        placeholder="전종목 검색 (삼성전자, 에스엘, 한미반도체, 엔비디아, NVDA, 팔란티어)"
-    )
+    picked = st.selectbox("전종목 검색", options=search_list, index=0, label_visibility="collapsed")
 with s_col2:
     if st.button("정밀진단", type="primary", use_container_width=True):
-        if picked != "종목 선택...":
+        if picked != "종목명 또는 티커를 선택하세요...":
             t_code = picked.split("(")[1].split(")")[0].strip()
             st.session_state.detail_ticker = t_code
             st.session_state.page_mode = "DETAIL"
             st.rerun()
 
 # =========================================================
-# VIEW 1: 종목 상세 정밀진단 뷰 (스크린샷 1~3 구현)
+# VIEW 1: 종목 상세 정밀진단 화면
 # =========================================================
 if st.session_state.page_mode == "DETAIL" and st.session_state.detail_ticker:
     target = next((r for r in all_records if r["code"] == st.session_state.detail_ticker), None)
     if not target:
-        st.session_state.page_mode = "SCREEN"
+        go_home()
         st.rerun()
 
     unit = "원" if target["market"] == "KR" else "$"
     fmt = ",.0f" if target["market"] == "KR" else ",.2f"
     chg_color = "#34d399" if target["chg_pct"] >= 0 else "#f87171"
 
-    top_btn_l, _, top_btn_r = st.columns([1.2, 4, 1.5])
-    with top_btn_l:
+    top_l, _, top_r = st.columns([1.2, 4, 1.5])
+    with top_l:
         if st.button("← 목록으로", use_container_width=True):
-            st.session_state.page_mode = "SCREEN"
+            go_home()
             st.rerun()
-    with top_btn_r:
+    with top_r:
         if st.button("📊 일봉 백테스트", use_container_width=True):
             st.session_state.bt_scope = "개별 종목 비교"
             st.session_state.bt_single_ticker = target["code"]
             st.session_state.page_mode = "BACKTEST"
             st.rerun()
 
-    st.markdown(f"""
-    <div class="detail-header-card">
-        <div>
-            <div style="margin-bottom:8px;">
-                <span class="tag-pill tag-blue">{target['market']} · {target['code']}</span>
-                <span class="tag-pill tag-green">{target['crowns']}/4 관왕</span>
-                <span class="tag-pill tag-gray">{target['sub_market']} · {target['sector']}</span>
-            </div>
-            <div style="font-size:1.85rem; font-weight:900; color:#f8fafc;">{target['name']}</div>
-            <div style="font-size:0.78rem; color:#64748b; margin-top:4px;">검증 DB + 실시간 시세 · 기준 {now_kst}</div>
-        </div>
-        <div style="text-align:right;">
-            <div style="font-size:1.95rem; font-weight:900; color:#f8fafc;">{target['curr']:{fmt}}{unit}</div>
-            <div style="font-size:0.95rem; font-weight:700; color:{chg_color};">{target['chg_pct']:+.1f}%</div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    detail_hdr = f'<div style="background:#0f1624;border:1px solid #1e293b;border-radius:12px;padding:18px 22px;margin:10px 0 14px 0;display:flex;justify-content:space-between;align-items:center;"><div><div style="margin-bottom:8px;"><span class="tag-pill tag-blue">{target["market"]} · {target["code"]}</span><span class="tag-pill tag-green">{target["crowns"]}/4 관왕</span><span class="tag-pill tag-gray">{target["sub_market"]} · {target["sector"]}</span></div><div style="font-size:1.85rem;font-weight:900;color:#f8fafc;">{target["name"]}</div><div style="font-size:0.78rem;color:#64748b;margin-top:4px;">검증 DB + 실시간 시세 · 기준 {now_kst}</div></div><div style="text-align:right;"><div style="font-size:1.95rem;font-weight:900;color:#f8fafc;">{target["curr"]:{fmt}}{unit}</div><div style="font-size:0.95rem;font-weight:700;color:{chg_color};">{target["chg_pct"]:+.1f}%</div></div></div>'
+    st.markdown(detail_hdr, unsafe_allow_html=True)
 
-    # 8대 핵심 지표 카드 (스크린샷 1 그대로 8칸 배치)
     k_cols = st.columns(8)
     kpis = [
         ("PER / PBR", f"{target['per']:.1f} / {target['pbr']:.2f}"),
@@ -826,10 +723,8 @@ if st.session_state.page_mode == "DETAIL" and st.session_state.detail_ticker:
         with k_cols[idx]:
             st.markdown(f'<div class="kpi-mini"><div class="kpi-label">{lbl}</div><div class="kpi-val">{val}</div></div>', unsafe_allow_html=True)
 
-    # TradingView 일봉 차트
     render_tradingview_chart(target)
 
-    # 4대 투자대가 통과/탈락 체크리스트 2x2 그리드 (스크린샷 2 구현)
     st.markdown("### 🧭 4대 투자대가 정밀 검증 결과")
     audit_meta = [
         ("oneil", "1단계 · CAN SLIM · 실적 주도주", "윌리엄 오닐", target["pass_oneil"]),
@@ -840,48 +735,38 @@ if st.session_state.page_mode == "DETAIL" and st.session_state.detail_ticker:
 
     r1_c1, r1_c2 = st.columns(2)
     r2_c1, r2_c2 = st.columns(2)
-    grid_slots = [r1_c1, r1_c2, r2_c1, r2_c2]
+    slots = [r1_c1, r1_c2, r2_c1, r2_c2]
 
     for idx, (m_key, step_lbl, m_name, is_pass) in enumerate(audit_meta):
-        with grid_slots[idx]:
+        with slots[idx]:
             card_cls = "audit-card audit-pass" if is_pass else "audit-card audit-fail"
-            badge_html = '<span class="badge-pass">● 통과</span>' if is_pass else '<span class="badge-fail">✕ 탈락</span>'
-            rows_html = ""
-            for c_label, c_val, c_ok in target["checks"][m_key]:
-                mark = '<span style="color:#34d399; font-weight:800;">✓</span>' if c_ok else '<span style="color:#f87171; font-weight:800;">✗</span>'
-                rows_html += f'<div class="audit-row"><span style="color:#cbd5e1;">{c_label}</span><span style="font-weight:700; color:#f8fafc;">{c_val} {mark}</span></div>'
-
-            st.markdown(f"""
-            <div class="{card_cls}">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                    <div>
-                        <div style="font-size:0.75rem; color:#94a3b8; font-weight:700;">{step_lbl}</div>
-                        <div style="font-size:1.15rem; font-weight:800; color:#f8fafc;">{m_name}</div>
-                    </div>
-                    {badge_html}
-                </div>
-                {rows_html}
-            </div>
-            """, unsafe_allow_html=True)
+            badge_html = '<span style="background:rgba(16,185,129,0.16);color:#34d399;border:1px solid rgba(16,185,129,0.4);padding:2px 10px;border-radius:999px;font-size:0.75rem;font-weight:700;">● 통과</span>' if is_pass else '<span style="background:rgba(239,68,68,0.16);color:#f87171;border:1px solid rgba(239,68,68,0.4);padding:2px 10px;border-radius:999px;font-size:0.75rem;font-weight:700;">✕ 탈락</span>'
+            rows_html = "".join([
+                f'<div class="audit-row"><span style="color:#cbd5e1;">{c_lbl}</span><span style="font-weight:700;color:#f8fafc;">{c_val} <span style="color:{"#34d399" if c_ok else "#f87171"};font-weight:800;">{"✓" if c_ok else "✗"}</span></span></div>'
+                for c_lbl, c_val, c_ok in target["checks"][m_key]
+            ])
+            card_html = f'<div class="{card_cls}"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><div><div style="font-size:0.75rem;color:#94a3b8;font-weight:700;">{step_lbl}</div><div style="font-size:1.15rem;font-weight:800;color:#f8fafc;">{m_name}</div></div>{badge_html}</div>{rows_html}</div>'
+            st.markdown(card_html, unsafe_allow_html=True)
 
 # =========================================================
-# VIEW 2: 4대 투자대가 3년 복리 수익률 비교 백테스터 (스크린샷 4 구현)
+# VIEW 2: 4대 투자대가 3년 복리 수익률 비교 백테스터
 # =========================================================
 elif st.session_state.page_mode == "BACKTEST":
-    bh_l, bh_r = st.columns([3.5, 1.5])
+    bh_l, bh_r = st.columns([4, 1])
     with bh_l:
         st.markdown("### 🏆 4대 투자 대가별 3년 복리 수익률 비교 백테스터")
-        st.caption("3단계 순차 통과 · 4단계 전부 통과(4관왕) 전략 종목군 및 개별 종목을 최근 3년 실제 일봉으로(원금 100% · 레버리지 없음) 검증합니다.")
+        st.caption("전략 종목군 및 개별 종목을 최근 3년 실제 일봉으로(원금 100% · 레버리지 없음) 검증합니다.")
     with bh_r:
-        if st.button("✕ 닫기 (목록으로)", use_container_width=True):
-            st.session_state.page_mode = "SCREEN"
+        if st.button("✕ 닫기", use_container_width=True):
+            go_home()
             st.rerun()
 
     scope_choice = st.radio(
-        "백테스트 대상",
+        "백테스트 모드",
         ["전략 종목군 비교", "개별 종목 비교"],
         index=0 if st.session_state.bt_scope == "전략 종목군 비교" else 1,
-        horizontal=True
+        horizontal=True,
+        label_visibility="collapsed"
     )
     st.session_state.bt_scope = scope_choice
 
@@ -895,14 +780,14 @@ elif st.session_state.page_mode == "BACKTEST":
         g5 = [r for r in active_records if r["crowns"] >= 2]
 
         preset_map = {
+            f"3관왕 이상 (오닐·린치·미너비니·리버모어 중 3개↑) ({len(g4)})": g4,
+            f"2관왕 이상 (자유조합) ({len(g5)})": g5,
             f"1·2·3단계 순차 통과 (오닐+린치+미너비니) ({len(g1)})": g1,
             f"1·2·3·4단계 전부 통과 (4관왕) ({len(g2)})": g2,
             f"1·2단계 통과 (오닐+린치) ({len(g3)})": g3,
-            f"3관왕 이상 (자유조합) ({len(g4)})": g4,
-            f"2관왕 이상 (자유조합) ({len(g5)})": g5,
             f"현재 시장 전체 유니버스 ({len(active_records)})": active_records,
         }
-        chosen_preset = st.selectbox("검증할 전략 종목군 선택", options=list(preset_map.keys()), index=3)
+        chosen_preset = st.selectbox("검증할 전략 종목군 선택", options=list(preset_map.keys()), index=0)
         bt_stocks = preset_map[chosen_preset]
         bt_title = chosen_preset
     else:
@@ -918,81 +803,85 @@ elif st.session_state.page_mode == "BACKTEST":
         bt_stocks = [r for r in active_records if r["code"] == s_code]
         bt_title = chosen_single
 
-    st.markdown(f"""
-    <div class="ms-notice">
-        <strong>📐 검증 대상: {bt_title} ({len(bt_stocks)}종목 실측)</strong><br>
-        원금 100%를 실제 계좌처럼 나눠 쓰며(레버리지 없음), 매일 종가로 평가해 누적 복리 수익률과 최대 낙폭(MDD)을 계산합니다.
-    </div>
-    """, unsafe_allow_html=True)
-
     if not bt_stocks:
-        st.warning("선택하신 조건에 해당하는 종목이 0개입니다. '3관왕 이상' 또는 '2관왕 이상' 종목군을 선택해 보세요.")
+        st.warning("선택하신 조건에 해당하는 종목이 0개입니다. '2관왕 이상' 또는 '전체 유니버스'를 선택해 보세요.")
     else:
         with st.spinner("최근 3년 실제 일봉 데이터로 4대 대가 매매 시뮬레이션 실행 중..."):
             bt_out = run_3yr_backtest(bt_stocks, all_hist)
 
         if bt_out:
-            st.caption(f"📊 비교 기준: 같은 종목 단순 보유(Buy & Hold) 평균 수익률 **{bt_out['avg_bh']:+.1f}%**")
+            st.markdown(f'<div class="ms-banner"><strong>📐 검증 대상: {bt_title} ({len(bt_stocks)}종목 실측)</strong> &nbsp;|&nbsp; 비교 기준 단순 보유(Buy & Hold) 평균 수익률: <strong style="color:#60a5fa;">{bt_out["avg_bh"]:+.1f}%</strong></div>', unsafe_allow_html=True)
+
+            # 4대 대가 전략 비교 카드 (HTML 들여쓰기 제거로 100% 정상 렌더링)
             bt_cols = st.columns(4)
             for idx, m_key in enumerate(["oneil", "lynch", "minervini", "livermore"]):
                 st_data = bt_out["strategies"][m_key]
                 is_best = (m_key == bt_out["best_key"])
                 card_cls = "bt-card bt-card-top" if is_best else "bt-card"
-                best_badge = '<span style="background:#f59e0b; color:#0b0f17; font-size:0.7rem; font-weight:800; padding:2px 7px; border-radius:5px;">👑 1위</span>' if is_best else ""
+                best_badge = '<span style="background:#f59e0b;color:#090d16;font-size:0.7rem;font-weight:800;padding:2px 8px;border-radius:5px;">👑 1위</span>' if is_best else ""
                 ret_color = "#34d399" if st_data["total_ret"] >= 0 else "#f87171"
 
+                card_str = (
+                    f'<div class="{card_cls}">'
+                    f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;">'
+                    f'<span style="font-size:1.12rem;font-weight:800;color:#f8fafc;">{st_data["name"]}</span>{best_badge}'
+                    f'</div>'
+                    f'<div style="font-size:0.76rem;color:{st_data["color"]};font-weight:700;margin-bottom:8px;">{st_data["tag"]}</div>'
+                    f'<div style="font-size:0.74rem;color:#94a3b8;line-height:1.45;min-height:64px;">{st_data["buy_rule"]}<br>{st_data["sell_rule"]}</div>'
+                    f'<div style="margin-top:12px;padding-top:10px;border-top:1px solid #1e293b;">'
+                    f'<div style="font-size:0.72rem;color:#64748b;">3년 복리 수익률</div>'
+                    f'<div style="font-size:1.85rem;font-weight:900;color:{ret_color};line-height:1.15;">{st_data["total_ret"]:+.1f}%</div>'
+                    f'<div style="font-size:0.74rem;color:#94a3b8;margin-top:2px;">연환산 {st_data["cagr"]:+.1f}%</div>'
+                    f'</div>'
+                    f'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:12px;">'
+                    f'<div style="background:#090d16;border-radius:7px;padding:7px 4px;text-align:center;"><div style="font-size:0.68rem;color:#64748b;">승률</div><div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">{st_data["win_rate"]:.1f}%</div></div>'
+                    f'<div style="background:#090d16;border-radius:7px;padding:7px 4px;text-align:center;"><div style="font-size:0.68rem;color:#64748b;">손익비</div><div style="font-size:0.86rem;font-weight:800;color:#f8fafc;">{st_data["pf"]:.2f}</div></div>'
+                    f'<div style="background:#090d16;border-radius:7px;padding:7px 4px;text-align:center;"><div style="font-size:0.68rem;color:#64748b;">MDD</div><div style="font-size:0.86rem;font-weight:800;color:#f87171;">{st_data["mdd"]:.1f}%</div></div>'
+                    f'</div>'
+                    f'<div style="font-size:0.74rem;color:#94a3b8;margin-top:10px;">{st_data["wins"]}승 {st_data["losses"]}패 · 평균 {st_data["avg_trade"]:+.1f}%</div>'
+                    f'</div>'
+                )
                 with bt_cols[idx]:
-                    st.markdown(f"""
-                    <div class="{card_cls}">
-                        <div style="display:flex; justify-content:space-between; align-items:center;">
-                            <div style="font-size:1.1rem; font-weight:800; color:#f8fafc;">{st_data['name']}</div>
-                            {best_badge}
-                        </div>
-                        <div style="font-size:0.75rem; color:#38bdf8; margin-bottom:8px;">{st_data['tag']}</div>
-                        <div style="font-size:0.74rem; color:#94a3b8; line-height:1.45; min-height:66px;">
-                            {st_data['buy_rule']}<br>{st_data['sell_rule']}
-                        </div>
-                        <div style="margin-top:12px;">
-                            <div style="font-size:0.72rem; color:#64748b;">3년 복리 수익률</div>
-                            <div style="font-size:1.75rem; font-weight:900; color:{ret_color};">{st_data['total_ret']:+.1f}%</div>
-                            <div style="font-size:0.73rem; color:#94a3b8;">연환산 {st_data['cagr']:+.1f}% · 미체결 없음</div>
-                        </div>
-                        <div class="bt-stat-grid">
-                            <div class="bt-stat-box">
-                                <div style="font-size:0.68rem; color:#64748b;">승률</div>
-                                <div style="font-size:0.86rem; font-weight:800; color:#f8fafc;">{st_data['win_rate']:.1f}%</div>
-                            </div>
-                            <div class="bt-stat-box">
-                                <div style="font-size:0.68rem; color:#64748b;">손익비</div>
-                                <div style="font-size:0.86rem; font-weight:800; color:#f8fafc;">{st_data['pf']:.2f}</div>
-                            </div>
-                            <div class="bt-stat-box">
-                                <div style="font-size:0.68rem; color:#64748b;">MDD</div>
-                                <div style="font-size:0.86rem; font-weight:800; color:#f87171;">{st_data['mdd']:.1f}%</div>
-                            </div>
-                        </div>
-                        <div style="font-size:0.74rem; color:#94a3b8; margin-top:10px;">
-                            {st_data['wins']}승 {st_data['losses']}패 · 평균 {st_data['avg_trade']:+.1f}%
-                        </div>
-                    </div>
-                    """, unsafe_allow_html=True)
+                    st.markdown(card_str, unsafe_allow_html=True)
 
-            # 상세 매매 내역 확장 탭
-            st.markdown("#### 📋 전략별 상세 매매 내역")
-            t_tabs = st.tabs(["윌리엄 오닐", "피터 린치", "마크 미너비니", "제시 리버모어"])
-            for tab_obj, m_key in zip(t_tabs, ["oneil", "lynch", "minervini", "livermore"]):
-                with tab_obj:
-                    tr_list = bt_out["strategies"][m_key]["trades"]
-                    if tr_list:
-                        st.dataframe(pd.DataFrame(tr_list), use_container_width=True, height=260)
-                    else:
-                        st.info("해당 기간 내 청산 완료된 매매 내역이 없습니다.")
+            # 4대 대가 누적 복리 수익률 곡선 차트 (Plotly)
+            if bt_out["dates"] is not None:
+                st.markdown("#### 📈 4대 투자대가 누적 수익률 곡선 비교 (vs 단순 보유)")
+                fig_bt = go.Figure()
+                for m_key in ["oneil", "lynch", "minervini", "livermore"]:
+                    s_d = bt_out["strategies"][m_key]
+                    if s_d["curve"] is not None:
+                        m_len = min(len(bt_out["dates"]), len(s_d["curve"]))
+                        fig_bt.add_trace(go.Scatter(
+                            x=bt_out["dates"][-m_len:],
+                            y=s_d["curve"][-m_len:],
+                            mode="lines",
+                            name=f"{s_d['name']} ({s_d['total_ret']:+.1f}%)",
+                            line=dict(width=2.2, color=s_d["color"])
+                        ))
+                if bt_out["bh_curve"] is not None:
+                    fig_bt.add_trace(go.Scatter(
+                        x=bt_out["dates"],
+                        y=bt_out["bh_curve"],
+                        mode="lines",
+                        name=f"단순 보유 ({bt_out['avg_bh']:+.1f}%)",
+                        line=dict(width=1.5, color="#64748b", dash="dot")
+                    ))
+                fig_bt.update_layout(
+                    height=340,
+                    margin=dict(l=10, r=10, t=10, b=10),
+                    template="plotly_dark",
+                    paper_bgcolor="#0f1624",
+                    plot_bgcolor="#090d16",
+                    yaxis_title="누적 수익률 (%)",
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+                )
+                st.plotly_chart(fig_bt, use_container_width=True)
 
 # =========================================================
-# VIEW 3: 메인 스크리닝 화면 (스크린샷 5 구현)
+# VIEW 3: 메인 스크리닝 화면
 # =========================================================
 else:
-    # 1) 시장 전환 탭 (KR 국내 보통주 vs US 미국 보통주) + 세부 시장 필터
     m_col1, m_col2 = st.columns([2.2, 2.8])
     with m_col1:
         mkt_pick = st.radio(
@@ -1022,20 +911,10 @@ else:
     if st.session_state.sub_market != "전체":
         base_list = [r for r in base_list if r["sub_market"] == st.session_state.sub_market]
 
-    # 2) 신규 관왕 포착 배너 (스크린샷 5 구현)
     top_crowns = [r for r in base_list if r["crowns"] >= 3]
     top_names = ", ".join([f"{r['name']}({r['crowns']}관왕)" for r in top_crowns[:6]]) if top_crowns else "현재 3관왕 이상 종목 탐색 중"
-    st.markdown(f"""
-    <div class="ms-notice">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-            <div><strong>🔔 신규 2·3·4관왕 포착 & 관왕 변동 시그널</strong> <span class="tag-pill tag-gray">갱신: {now_kst}</span></div>
-            <div style="font-size:0.78rem; color:#34d399; font-weight:700;">3관왕 이상 포착 ({len(top_crowns)}종목)</div>
-        </div>
-        <div style="color:#cbd5e1;">오늘자 4대 투자대가 실시간 검증 결과, 핵심 주도 포착 종목: <strong>{top_names}</strong></div>
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(f'<div class="ms-banner"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><div><strong>🔔 신규 2·3·4관왕 포착 & 관왕 변동 시그널</strong> <span class="tag-pill tag-gray">갱신: {now_kst}</span></div><div style="font-size:0.78rem;color:#34d399;font-weight:700;">3관왕 이상 포착 ({len(top_crowns)}종목)</div></div><div style="color:#cbd5e1;">오늘자 4대 투자대가 실시간 검증 결과, 핵심 주도 포착 종목: <strong>{top_names}</strong></div></div>', unsafe_allow_html=True)
 
-    # 3) 조합 방식 & 원클릭 프리셋 바 (스크린샷 5 구현)
     c_mode1, c_mode2, c_mode3 = st.columns([2, 1.8, 1.5])
     with c_mode1:
         st.session_state.combo_mode = st.radio(
@@ -1054,9 +933,9 @@ else:
             label_visibility="collapsed"
         )
     with c_mode3:
-        st.markdown('<div style="text-align:right; font-size:0.78rem; color:#34d399; padding-top:6px;">보통주 전용 (동전주·잡주 제외)</div>', unsafe_allow_html=True)
+        st.markdown('<div style="text-align:right;font-size:0.78rem;color:#34d399;padding-top:6px;">보통주 전용 (동전주·잡주 제외)</div>', unsafe_allow_html=True)
 
-    # 원클릭 프리셋 버튼 행 (스크린샷 5 하단 프리셋 바)
+    # 원클릭 프리셋 바
     p_cols = st.columns(7)
     presets = [
         ("🏆 4관왕", ["oneil", "lynch", "minervini", "livermore"], "AND 모두충족"),
@@ -1074,7 +953,7 @@ else:
                 st.session_state.logic_op = p_op
                 st.rerun()
 
-    # 4) 5개 카드 그리드: UNIVERSE + 4대 투자대가 (스크린샷 5 구현)
+    # 5개 전략 카드 그리드
     cnt_oneil = sum(1 for r in base_list if r["pass_oneil"])
     cnt_lynch = sum(1 for r in base_list if r["pass_lynch"])
     cnt_minervini = sum(1 for r in base_list if r["pass_minervini"])
@@ -1082,45 +961,23 @@ else:
 
     cards_col = st.columns([1.15, 1, 1, 1, 1])
     with cards_col[0]:
-        mkt_title = "한국 코스피·코스닥 보통주" if st.session_state.market == "KR" else "미국 나스닥·S&P 보통주"
-        st.markdown(f"""
-        <div class="master-card master-card-active">
-            <div class="mc-step" style="color:#34d399;">전종목 UNIVERSE</div>
-            <div class="mc-name">{mkt_title}</div>
-            <div class="mc-desc">검증 DB + 실시간 시세<br>우량·주도 핵심 유니버스</div>
-            <div class="mc-footer">
-                <span style="font-size:0.75rem; color:#94a3b8;">보통주 대상</span>
-                <span class="mc-count">{len(base_list)}개</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        mkt_title = "한국 코스피·코스닥" if st.session_state.market == "KR" else "미국 나스닥·S&P"
+        st.markdown(f'<div class="master-card master-card-active"><div><div style="font-size:0.73rem;font-weight:700;color:#34d399;">전종목 UNIVERSE</div><div style="font-size:1.1rem;font-weight:800;color:#f8fafc;margin:3px 0;">{mkt_title}</div><div style="font-size:0.77rem;color:#94a3b8;">검증 DB + 실시간 시세</div></div><div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:10px;border-top:1px solid #1e293b;"><span style="font-size:0.74rem;color:#94a3b8;">보통주 대상</span><span style="font-size:1.45rem;font-weight:900;color:#f8fafc;">{len(base_list)}개</span></div></div>', unsafe_allow_html=True)
 
     master_cards_info = [
-        ("oneil", "1단계 · CAN SLIM", "윌리엄 오닐", "실적이 폭발하는 시장 최강 주도주", "EPS≥25% · 매출≥15% · ROE≥17% · RS≥80", cnt_oneil, "#34d399"),
-        ("lynch", "2단계 · GARP", "피터 린치", "망하지 않고 성장 대비 싼 알짜 기업", "PEGY≤1.0 · 부채비율≤80% · OCF 흑자", cnt_lynch, "#fbbf24"),
-        ("minervini", "3단계 · SEPA", "마크 미너비니", "매집 완료 2단계 상승 초입주", "50>150>200 정배열 · 200일선 우상향", cnt_minervini, "#60a5fa"),
-        ("livermore", "4단계 · PIVOT", "제시 리버모어", "피봇 저항선 거래량 돌파주", "피봇 -3~+10% · 거래량≥1.5x · 50일선↑", cnt_livermore, "#f87171"),
+        ("oneil", "1단계 · CAN SLIM", "윌리엄 오닐", "실적이 폭발하는 시장 최강 주도주", cnt_oneil, "#34d399"),
+        ("lynch", "2단계 · GARP", "피터 린치", "망하지 않고 성장 대비 싼 알짜 기업", cnt_lynch, "#fbbf24"),
+        ("minervini", "3단계 · SEPA", "마크 미너비니", "매집 완료 2단계 상승 초입주", cnt_minervini, "#60a5fa"),
+        ("livermore", "4단계 · PIVOT", "제시 리버모어", "피봇 저항선 거래량 돌파주", cnt_livermore, "#f87171"),
     ]
 
     sel_list = st.session_state.selected_masters if isinstance(st.session_state.selected_masters, list) else []
-
-    for idx, (m_key, stp, m_nm, desc, rule_txt, cnt, accent) in enumerate(master_cards_info):
+    for idx, (m_key, stp, m_nm, desc, cnt, accent) in enumerate(master_cards_info):
         with cards_col[idx + 1]:
             is_sel = m_key in sel_list
             c_cls = "master-card master-card-active" if is_sel else "master-card"
-            st.markdown(f"""
-            <div class="{c_cls}">
-                <div class="mc-step" style="color:{accent};">{stp}</div>
-                <div class="mc-name">{m_nm}</div>
-                <div class="mc-desc">{desc}</div>
-                <div class="mc-rule">{rule_txt}</div>
-                <div class="mc-footer">
-                    <span style="font-size:0.75rem; color:#94a3b8;">단독 통과</span>
-                    <span class="mc-count">{cnt}개</span>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
-            if st.button(f"{'✅ 선택됨' if is_sel else '선택하기'} · {m_nm}", key=f"btn_{m_key}", use_container_width=True):
+            st.markdown(f'<div class="{c_cls}"><div><div style="font-size:0.73rem;font-weight:700;color:{accent};">{stp}</div><div style="font-size:1.1rem;font-weight:800;color:#f8fafc;margin:3px 0;">{m_nm}</div><div style="font-size:0.77rem;color:#94a3b8;">{desc}</div></div><div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:10px;border-top:1px solid #1e293b;"><span style="font-size:0.74rem;color:#94a3b8;">단독 통과</span><span style="font-size:1.45rem;font-weight:900;color:#f8fafc;">{cnt}개</span></div></div>', unsafe_allow_html=True)
+            if st.button(f"{'✅ 선택됨' if is_sel else '선택'} · {m_nm}", key=f"btn_{m_key}", use_container_width=True):
                 if isinstance(st.session_state.selected_masters, str):
                     st.session_state.selected_masters = [m_key]
                 elif m_key in st.session_state.selected_masters:
@@ -1129,7 +986,7 @@ else:
                     st.session_state.selected_masters.append(m_key)
                 st.rerun()
 
-    # 5) 필터링된 결과 종목 리스트 및 원클릭 상세 진입
+    # 필터링 및 정렬
     filtered = []
     for r in base_list:
         if st.session_state.selected_masters == "CROWN_3":
@@ -1151,46 +1008,44 @@ else:
 
     filtered.sort(key=lambda x: (x["crowns"], x["rs"]), reverse=True)
 
-    st.markdown(f"### 📋 스크리닝 통과 종목 ({len(filtered)}개) — 종목을 선택해 차트 & 정밀진단 보기")
+    st.markdown(f"### 📋 스크리닝 포착 종목 리스트 ({len(filtered)}종목)")
 
     if not filtered:
-        st.warning("현재 선택된 조건을 모두 만족하는 종목이 없습니다. 상단 프리셋(`2관왕↑` 또는 `OR 하나이상`)을 눌러보세요.")
+        st.warning("현재 선택된 조건을 모두 만족하는 종목이 없습니다. 상단 프리셋(`2관왕↑` 또는 `OR 하나이상`)을 선택해 보세요.")
     else:
-        # 빠른 상세 진입 버튼 바 (상위 8개 종목 원클릭 카드)
-        quick_cols = st.columns(min(len(filtered), 4))
-        for idx, item in enumerate(filtered[:4]):
-            u_str = "원" if item["market"] == "KR" else "$"
-            f_str = ",.0f" if item["market"] == "KR" else ",.2f"
-            with quick_cols[idx]:
-                if st.button(
-                    f"🔍 {item['name']} ({item['crowns']}/4관왕) · {item['curr']:{f_str}}{u_str} ({item['chg_pct']:+.1f}%)",
-                    key=f"q_{item['code']}",
-                    use_container_width=True
-                ):
-                    st.session_state.detail_ticker = item["code"]
+        # 엑셀 표(st.dataframe) 대신 세련된 핀테크 카드형 리스트 렌더링
+        for r in filtered:
+            u_str = "원" if r["market"] == "KR" else "$"
+            f_str = ",.0f" if r["market"] == "KR" else ",.2f"
+            chg_c = "#34d399" if r["chg_pct"] >= 0 else "#f87171"
+            crown_cls = "tag-gold" if r["crowns"] >= 3 else ("tag-green" if r["crowns"] == 2 else "tag-gray")
+
+            b_oneil = '<span class="m-chip-on">✓ 오닐</span>' if r["pass_oneil"] else '<span class="m-chip-off">오닐</span>'
+            b_lynch = '<span class="m-chip-on">✓ 린치</span>' if r["pass_lynch"] else '<span class="m-chip-off">린치</span>'
+            b_miner = '<span class="m-chip-on">✓ 미너비니</span>' if r["pass_minervini"] else '<span class="m-chip-off">미너비니</span>'
+            b_liver = '<span class="m-chip-on">✓ 리버모어</span>' if r["pass_livermore"] else '<span class="m-chip-off">리버모어</span>'
+
+            row_c1, row_c2 = st.columns([5.2, 1])
+            with row_c1:
+                row_html = (
+                    f'<div class="stock-row-card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">'
+                    f'<div style="min-width:220px;">'
+                    f'<span style="font-size:1.05rem;font-weight:800;color:#f8fafc;">{r["name"]}</span> '
+                    f'<span style="font-size:0.78rem;color:#64748b;font-family:monospace;">{r["code"]}</span> '
+                    f'<span class="tag-pill {crown_cls}" style="margin-left:6px;">{r["crowns"]}/4 관왕</span>'
+                    f'<div style="font-size:0.75rem;color:#94a3b8;margin-top:3px;">{r["sub_market"]} · {r["sector"]} &nbsp;|&nbsp; RS <strong style="color:#e2e8f0;">{r["rs"]}점</strong> · PER {r["per"]:.1f} · PEGY {r["pegy"]:.2f} · ROE {r["roe"]:.1f}%</div>'
+                    f'</div>'
+                    f'<div>{b_oneil}{b_lynch}{b_miner}{b_liver}</div>'
+                    f'<div style="text-align:right;min-width:120px;">'
+                    f'<div style="font-size:1.08rem;font-weight:800;color:#f8fafc;">{r["curr"]:{f_str}}{u_str}</div>'
+                    f'<div style="font-size:0.8rem;font-weight:700;color:{chg_c};">{r["chg_pct"]:+.2f}% &nbsp;<span style="color:#64748b;font-weight:500;">(거래량 {r["vol_mult"]:.1f}x)</span></div>'
+                    f'</div>'
+                    f'</div>'
+                )
+                st.markdown(row_html, unsafe_allow_html=True)
+            with row_c2:
+                st.markdown('<div style="height:8px;"></div>', unsafe_allow_html=True)
+                if st.button("차트·진단 →", key=f"go_{r['code']}", use_container_width=True):
+                    st.session_state.detail_ticker = r["code"]
                     st.session_state.page_mode = "DETAIL"
                     st.rerun()
-
-        # 전체 결과 테이블
-        df_view = pd.DataFrame([
-            {
-                "티커": r["code"],
-                "종목명": r["name"],
-                "시장": r["sub_market"],
-                "섹터": r["sector"],
-                "관왕": f"{r['crowns']}/4 관왕",
-                "현재가": round(r["curr"], 0 if r["market"] == "KR" else 2),
-                "등락률(%)": round(r["chg_pct"], 2),
-                "오닐": "✅" if r["pass_oneil"] else "-",
-                "린치": "✅" if r["pass_lynch"] else "-",
-                "미너비니": "✅" if r["pass_minervini"] else "-",
-                "리버모어": "✅" if r["pass_livermore"] else "-",
-                "RS점수": r["rs"],
-                "PER": r["per"],
-                "PEGY": r["pegy"],
-                "ROE(%)": r["roe"],
-                "거래량배수": round(r["vol_mult"], 2)
-            }
-            for r in filtered
-        ])
-        st.dataframe(df_view, use_container_width=True, height=460)

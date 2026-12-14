@@ -432,9 +432,10 @@ def get_global_common_directory():
     return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 7. 실시간 시세 & 재무 데이터 수집 (배당률 100% 초과 왜곡 정규화 포함)
+# 7. 실시간 시세 & 재무 데이터 수집 (NXT 제외 -> KRX 정규장 가격 고정)
 # =========================================================
 def fetch_naver_kr_realtime(code):
+    """NXT(넥스트레이드) 대체거래소 시세를 완전히 배제하고 KRX 정규장 가격만 반환"""
     try:
         url = f"https://m.stock.naver.com/api/stock/{code}/basic"
         headers = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"}
@@ -442,23 +443,15 @@ def fetch_naver_kr_realtime(code):
         if r.status_code != 200:
             return None
         data = r.json()
-        nxt_info = data.get("overMarketPriceInfo") or {}
-        if nxt_info and nxt_info.get("overPrice"):
-            p_str = str(nxt_info.get("overPrice", "")).replace(",", "")
-            c_str = str(nxt_info.get("fluctuationsRatio", "0")).replace(",", "")
-            session = nxt_info.get("overMarketStatus") or "NXT"
-            if p_str.replace(".", "").isdigit():
-                return {"price": float(p_str), "chg_pct": float(c_str) if c_str else 0.0, "session": f"NXT({session})"}
-        p_str = str(data.get("closePrice", "")).replace(",", "")
-        c_str = str(data.get("fluctuationsRatio", "0")).replace(",", "")
-        if p_str.replace(".", "").isdigit():
+        p_str = str(data.get("closePrice", "")).replace(",", "").strip()
+        c_str = str(data.get("fluctuationsRatio", "0")).replace(",", "").strip()
+        if p_str and p_str.replace(".", "", 1).isdigit():
             return {"price": float(p_str), "chg_pct": float(c_str) if c_str else 0.0, "session": "KRX"}
     except Exception:
         pass
     return None
 
 def normalize_dividend_yield(info):
-    """yfinance가 dividendYield를 이미 % 단위(예: 1.1 = 1.1%) 또는 소수(0.011)로 혼용 반환하는 문제 정규화"""
     try:
         cur_px = info.get("currentPrice") or info.get("regularMarketPrice") or info.get("previousClose")
         div_rate = info.get("dividendRate") or info.get("trailingAnnualDividendRate")
@@ -471,7 +464,6 @@ def normalize_dividend_yield(info):
             v = float(raw_dy)
             if v < 0:
                 return 0.0
-            # 0.25 미만이면 소수(0.025 -> 2.5%), 0.25 이상이면 이미 백분율(1.10 -> 1.10%)로 간주
             dy_pct = v * 100.0 if v < 0.25 else v
             if dy_pct > 20.0:
                 dy_pct = dy_pct / 100.0
@@ -524,7 +516,7 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     if naver_rt and naver_rt.get("price", 0) > 0:
         price = naver_rt["price"]
         chg_pct = naver_rt["chg_pct"]
-        session_tag = naver_rt["session"]
+        session_tag = "KRX"
 
     bars = []
     for dt_idx, row in df.iterrows():
@@ -856,7 +848,7 @@ stocks_by_mkt, bars_by_ticker, updated_at, bench_ret = build_initial_universe()
 payload_json = json.dumps({
     "KR": {
         "ok": True,
-        "source": "네이버 KRX/NXT 실시간 보통주 스캐너",
+        "source": "네이버 KRX 정규장 실시간 보통주 스캐너",
         "fetchedAt": updated_at,
         "verifiedDb": {"updatedAt": updated_at, "stocks": stocks_by_mkt["KR"]}
     },
@@ -874,7 +866,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False)
 
 # =========================================================
-# 9. FitValue Investing 프론트엔드 (지표 말풍선 툴팁 + 배당률 정규화)
+# 9. FitValue Investing 프론트엔드 (KRX 고정 + 다중소스 무실패 검색 엔진)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko" class="dark">
@@ -930,7 +922,7 @@ full_html = f"""<!DOCTYPE html>
           <div>
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-base sm:text-lg font-extrabold tracking-tight text-white">FitValue <span class="text-emerald-400">Investing</span></span>
-              <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">● 코스피·코스닥·다우·나스닥·S&amp;P500 LIVE</span>
+              <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">● KRX 코스피·코스닥 · 미국 LIVE</span>
             </div>
             <p class="text-[11px] text-slate-400">윌리엄 오닐 · 피터 린치 · 마크 미너비니 · 제시 리버모어 · 켄 피셔 5대 투자대가 보통주 AI 검증</p>
           </div>
@@ -946,7 +938,7 @@ full_html = f"""<!DOCTYPE html>
       <div id="search-wrapper" class="relative">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
-            <input id="global-search-input" type="text" autocomplete="off" placeholder="한 글자만 입력해도 자동완성 (예: 제일제당, 코닝, GLW, 삼, 현, 심, 지, 엔비디아, NVDA, CRWV)" class="w-full px-4 py-2 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
+            <input id="global-search-input" type="text" autocomplete="off" placeholder="국내(KRX)·미국 전종목 검색 (한 글자만 쳐도 자동완성: 삼, 현, 아, 에이피알, 코닝, GLW, TSLA...)" class="w-full px-4 py-2 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
           </div>
           <button id="search-submit-btn" type="button" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-[#0B0F19] transition-colors shrink-0">정밀진단</button>
         </div>
@@ -959,7 +951,7 @@ full_html = f"""<!DOCTYPE html>
   <div class="flex-1 overflow-y-auto">
     <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4"></main>
     <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-5 mt-2 border-t border-[#1E293B]/70 text-[11px] text-slate-500 flex flex-col sm:flex-row justify-between gap-2">
-      <span>FitValue Investing · 코스피 · 코스닥 · 다우 · 나스닥 · S&amp;P 500 상장 보통주 AI 검증 &amp; Gemini 애널리스트</span>
+      <span>FitValue Investing · KRX(코스피·코스닥) 정규장 기준 · 다우 · 나스닥 · S&amp;P 500 상장 보통주 AI 검증</span>
       <span>ETF · ETN · 우선주 · 스팩 · 리츠는 자동 제외되며 순수 보통주만 검색 및 분석됩니다.</span>
     </footer>
   </div>
@@ -990,6 +982,7 @@ full_html = f"""<!DOCTYPE html>
         loading: false,
         stocksByMarket: {{ KR: [], US: [] }},
         metaByMarket: {{ KR: null, US: null }},
+        liveSearchCache: {{}},
         ai: {{
           open: false,
           apiKey: window.__MS_DATA__.GEMINI_KEY || localStorage.getItem("fv_gemini_key") || "",
@@ -1037,157 +1030,178 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // 9개 투자지표 카드 호버 말풍선(Tooltip) 생성기
+      // 다중 프록시 안전 호출 헬퍼 (검색·차트·KRX 시세 무실패 보장)
       // =========================================================
-      function renderMetricCardWithTooltip(opts) {{
-        var fitCls = opts.fitType === "GOOD"
-          ? "text-emerald-300"
-          : (opts.fitType === "WARN" ? "text-amber-300" : "text-rose-300");
-        var html = [];
-        html.push("<div class=\\"group relative bg-[#131A2A] hover:bg-[#182236] border border-[#1E293B] hover:border-indigo-400/60 rounded-xl p-3 cursor-help transition-colors\\">");
-        html.push("  <div class=\\"flex items-center justify-between gap-1\\"><span class=\\"text-[10px] " + (opts.titleCls || "text-slate-400") + "\\">" + esc(opts.title) + "</span><span class=\\"text-[10px] text-slate-500 group-hover:text-indigo-300\\">ⓘ</span></div>");
-        html.push("  <div class=\\"font-bold mt-0.5 truncate " + (opts.valCls || "text-white") + "\\">" + esc(opts.displayVal) + "</div>");
-        // 커서를 올리면 나타나는 해석 말풍선
-        html.push("  <div class=\\"hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-2 w-60 p-3 rounded-xl bg-[#090D16] border border-indigo-400/70 shadow-2xl z-[80] text-[11px] leading-relaxed pointer-events-none whitespace-normal\\">");
-        html.push("    <div class=\\"font-extrabold text-white border-b border-slate-800 pb-1 mb-1.5\\">" + esc(opts.tipHeader) + "</div>");
-        html.push("    <div class=\\"text-slate-300\\">• " + esc(opts.tipCompare) + "</div>");
-        html.push("    <div class=\\"mt-1 font-extrabold " + fitCls + "\\">" + esc(opts.tipVerdict) + "</div>");
-        html.push("  </div>");
-        html.push("</div>");
-        return html.join("");
+      async function fetchWithProxies(targetUrl, asText) {{
+        var proxies = [
+          "https://api.allorigins.win/raw?url=" + encodeURIComponent(targetUrl),
+          "https://corsproxy.io/?" + encodeURIComponent(targetUrl),
+          "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(targetUrl)
+        ];
+        for (var i = 0; i < proxies.length; i++) {{
+          try {{
+            var ctrl = new AbortController();
+            var timer = setTimeout(function () {{ ctrl.abort(); }}, 4500);
+            var res = await _origFetch(proxies[i], {{ signal: ctrl.signal }});
+            clearTimeout(timer);
+            if (!res.ok) continue;
+            if (asText) {{
+              var t = await res.text();
+              if (t && t.length > 20) return t;
+            }} else {{
+              var j = await res.json();
+              if (j) return j;
+            }}
+          }} catch (e) {{}}
+        }}
+        return null;
       }}
 
-      function buildMetricCardsHtml(stock) {{
-        var cards = [];
+      // 네이버 증권 일봉 XML + KRX 정규장 실시간 시세 직접 수집 (국내 종목 100% 커버)
+      async function fetchNaverKrBarsAndKrxPrice(code) {{
+        var bars = [];
+        try {{
+          var fchartUrl = "https://fchart.stock.naver.com/sise.nhn?symbol=" + encodeURIComponent(code) + "&timeframe=day&count=950&requestType=0";
+          var xmlText = await fetchWithProxies(fchartUrl, true);
+          if (xmlText && xmlText.indexOf("<item") !== -1) {{
+            var itemMatches = xmlText.match(/data="([^"]+)"/g) || [];
+            for (var i = 0; i < itemMatches.length; i++) {{
+              var raw = itemMatches[i].replace(/^data="/, "").replace(/"$/, "");
+              var p = raw.split("|");
+              if (p.length >= 6 && p[0].length === 8) {{
+                var dtStr = p[0].slice(0, 4) + "-" + p[0].slice(4, 6) + "-" + p[0].slice(6, 8);
+                var op = Number(p[1]), hi = Number(p[2]), lo = Number(p[3]), cl = Number(p[4]), vl = Number(p[5]);
+                if (isFinite(cl) && cl > 0) {{
+                  bars.push({{ date: dtStr, open: op || cl, high: hi || cl, low: lo || cl, close: cl, volume: vl || 0 }});
+                }}
+              }}
+            }}
+          }}
+        }} catch (e) {{}}
 
-        // 1. PER / PBR
-        var perValid = stock.per > 0;
-        var perGood = perValid && stock.per <= 20;
-        cards.push(renderMetricCardWithTooltip({{
-          title: "PER / PBR",
-          displayVal: (perValid ? stock.per.toFixed(1) : "N/A") + " / " + stock.pbr.toFixed(2),
-          tipHeader: "PER " + (perValid ? stock.per.toFixed(1) + "배" : "적자") + " · PBR " + stock.pbr.toFixed(2) + "배",
-          tipCompare: perValid ? ("가치주 기준(PER ≤20배) 대비 " + (stock.per <= 20 ? "낮음 (저평가)" : "높음 (성장프리미엄 반영)")) : "순이익 적자로 PER 산출 불가",
-          fitType: perGood ? "GOOD" : (perValid ? "WARN" : "BAD"),
-          tipVerdict: perGood ? "● 밸류에이션 매력 높음 (투자 적합)" : (perValid ? "▲ 고성장주 여부 병행 확인 필요" : "✕ 적자 기업 (피터 린치 부적합)")
-        }}));
+        // KRX 정규장 현재가 보정 (NXT 배제, closePrice만 사용)
+        var krxBasic = null;
+        try {{
+          var basicUrl = "https://m.stock.naver.com/api/stock/" + encodeURIComponent(code) + "/basic";
+          var bJson = await fetchWithProxies(basicUrl, false);
+          if (bJson && bJson.closePrice) {{
+            var cp = Number(String(bJson.closePrice).replace(/,/g, ""));
+            var cr = Number(String(bJson.fluctuationsRatio || "0").replace(/,/g, ""));
+            var sName = bJson.stockName || "";
+            if (isFinite(cp) && cp > 0) {{
+              krxBasic = {{ price: cp, chgPct: isFinite(cr) ? cr : 0, stockName: sName }};
+              if (bars.length > 0) {{
+                bars[bars.length - 1].close = cp;
+                if (cp > bars[bars.length - 1].high) bars[bars.length - 1].high = cp;
+                if (cp < bars[bars.length - 1].low) bars[bars.length - 1].low = cp;
+              }}
+            }}
+          }}
+        }} catch (e) {{}}
 
-        // 2. PSR (피셔)
-        var psrValid = stock.psr > 0;
-        var psrGood = psrValid && stock.psr <= 1.5;
-        var psrWarn = psrValid && stock.psr <= 2.2;
-        cards.push(renderMetricCardWithTooltip({{
-          title: "PSR (피셔)",
-          titleCls: "text-purple-300 font-bold",
-          valCls: "text-purple-200",
-          displayVal: psrValid ? (stock.psr.toFixed(2) + "배") : "N/A",
-          tipHeader: "PSR (피셔) : " + (psrValid ? stock.psr.toFixed(2) + "배" : "N/A"),
-          tipCompare: psrValid ? ("켄 피셔 기준(≤1.5배) 대비 " + (psrGood ? "낮음 (저평가 구간)" : "높음 (" + (stock.psr - 1.5).toFixed(2) + "배 초과)")) : "매출 데이터 부족",
-          fitType: psrGood ? "GOOD" : (psrWarn ? "WARN" : "BAD"),
-          tipVerdict: psrGood ? "● 켄 피셔 슈퍼스톡 기준 적합" : (psrWarn ? "▲ 주의 구간 (2.2배 이하)" : "✕ 켄 피셔 기준 부적합")
-        }}));
-
-        // 3. PEGY / 배당
-        var pegyValid = stock.pegy > 0 && stock.pegy < 50;
-        var pegyGood = pegyValid && stock.pegy <= 1.0;
-        var pegyWarn = pegyValid && stock.pegy <= 1.3;
-        cards.push(renderMetricCardWithTooltip({{
-          title: "PEGY / 배당",
-          displayVal: (pegyValid ? stock.pegy.toFixed(2) : "N/A") + " / " + fmtPct(stock.divYield, false),
-          tipHeader: "PEGY " + (pegyValid ? stock.pegy.toFixed(2) : "N/A") + " · 배당 " + fmtPct(stock.divYield, false),
-          tipCompare: pegyValid ? ("피터 린치 기준(≤1.0) 대비 " + (pegyGood ? "낮음 (성장+배당 대비 저평가)" : "높음 (" + (stock.pegy - 1.0).toFixed(2) + " 초과)")) : "이익성장률 또는 PER 미달",
-          fitType: pegyGood ? "GOOD" : (pegyWarn ? "WARN" : "BAD"),
-          tipVerdict: pegyGood ? "● 피터 린치 GARP 기준 적합" : (pegyWarn ? "▲ 주의 구간 (1.3 이하)" : "✕ 피터 린치 기준 부적합")
-        }}));
-
-        // 4. ROE / 부채비율
-        var roeGood = stock.roe >= 17 && stock.debtRatio <= 80;
-        var roeWarn = stock.roe >= 12 && stock.debtRatio <= 100;
-        cards.push(renderMetricCardWithTooltip({{
-          title: "ROE / 부채비율",
-          displayVal: fmtPct(stock.roe, false) + " / " + fmtPct(stock.debtRatio, false),
-          tipHeader: "ROE " + fmtPct(stock.roe, false) + " · 부채비율 " + fmtPct(stock.debtRatio, false),
-          tipCompare: "오닐 ROE 기준(≥17%) " + (stock.roe >= 17 ? "충족" : "미달") + " · 부채 기준(≤80%) " + (stock.debtRatio <= 80 ? "안정" : "높음"),
-          fitType: roeGood ? "GOOD" : (roeWarn ? "WARN" : "BAD"),
-          tipVerdict: roeGood ? "● 수익성·재무안정성 모두 적합" : (roeWarn ? "▲ 수익성 또는 부채 일부 보완 필요" : "✕ 자본효율·재무건전성 부적합")
-        }}));
-
-        // 5. RS 상대강도
-        var rsGood = stock.rsRating >= 80;
-        var rsWarn = stock.rsRating >= 70;
-        cards.push(renderMetricCardWithTooltip({{
-          title: "RS 상대강도",
-          valCls: rsGood ? "text-emerald-300" : "text-slate-200",
-          displayVal: Math.round(stock.rsRating) + "점",
-          tipHeader: "RS 상대강도 : " + Math.round(stock.rsRating) + "점 / 99점",
-          tipCompare: "오닐 주도주 기준(≥80점) 대비 " + (rsGood ? "높음 (시장 상위 20% 주도주)" : "낮음 (" + (80 - Math.round(stock.rsRating)) + "점 부족)"),
-          fitType: rsGood ? "GOOD" : (rsWarn ? "WARN" : "BAD"),
-          tipVerdict: rsGood ? "● 윌리엄 오닐 모멘텀 기준 적합" : (rsWarn ? "▲ 모멘텀 회복 관찰 구간" : "✕ 시장 대비 상대 약세 (부적합)")
-        }}));
-
-        // 6. 50일선
-        var above50 = stock.price > stock.ma50;
-        var gap50 = stock.ma50 > 0 ? ((stock.price - stock.ma50) / stock.ma50 * 100) : 0;
-        cards.push(renderMetricCardWithTooltip({{
-          title: "50일선",
-          displayVal: fmtPrice(stock.ma50, stock.market),
-          tipHeader: "50일 이평선 : " + fmtPrice(stock.ma50, stock.market),
-          tipCompare: "현재가 대비 " + fmtPct(gap50, true) + " (" + (above50 ? "50일선 위 지지" : "50일선 하회") + ")",
-          fitType: above50 ? "GOOD" : "BAD",
-          tipVerdict: above50 ? "● 중기 추세 양호 (리버모어·미너비니 적합)" : "✕ 중기 추세 이탈 (관망 권장)"
-        }}));
-
-        // 7. 150일선
-        var above150 = stock.price > stock.ma150 && stock.ma50 > stock.ma150;
-        var gap150 = stock.ma150 > 0 ? ((stock.price - stock.ma150) / stock.ma150 * 100) : 0;
-        cards.push(renderMetricCardWithTooltip({{
-          title: "150일선",
-          displayVal: fmtPrice(stock.ma150, stock.market),
-          tipHeader: "150일 이평선 : " + fmtPrice(stock.ma150, stock.market),
-          tipCompare: "현재가 대비 " + fmtPct(gap150, true) + " · 50일선>150일선 " + (stock.ma50 > stock.ma150 ? "정배열" : "역배열"),
-          fitType: above150 ? "GOOD" : "BAD",
-          tipVerdict: above150 ? "● 미너비니 2단계 상승 추세 적합" : "✕ 중장기 이평선 정배열 미충족"
-        }}));
-
-        // 8. 200일선
-        var above200 = stock.price > stock.ma200 && stock.ma200Slope > 0;
-        var warn200 = stock.ma200GapPct >= -10.0;
-        cards.push(renderMetricCardWithTooltip({{
-          title: "200일선",
-          displayVal: fmtPrice(stock.ma200, stock.market),
-          tipHeader: "200일 이평선 : " + fmtPrice(stock.ma200, stock.market),
-          tipCompare: "200일선 괴리 " + fmtPct(stock.ma200GapPct, true) + " · 기울기 " + (stock.ma200Slope > 0 ? "우상향(상승)" : "하락"),
-          fitType: above200 ? "GOOD" : (warn200 ? "WARN" : "BAD"),
-          tipVerdict: above200 ? "● 장기 상승 추세 확인 (투자 적합)" : (warn200 ? "▲ 켄 피셔 하방 허용치(≥-10%) 이내" : "✕ 장기 하락 추세 구간 (부적합)")
-        }}));
-
-        // 9. 52주 고 / 저
-        var fromHighPct = stock.high52w > 0 ? ((stock.price - stock.high52w) / stock.high52w * 100) : 0;
-        var fromLowPct = stock.low52w > 0 ? ((stock.price - stock.low52w) / stock.low52w * 100) : 0;
-        var highGood = (stock.price >= stock.high52w * 0.75) && (stock.price >= stock.low52w * 1.25);
-        cards.push(renderMetricCardWithTooltip({{
-          title: "52주 고 / 저",
-          displayVal: fmtPrice(stock.high52w, stock.market) + " / " + fmtPrice(stock.low52w, stock.market),
-          tipHeader: "52주 고점 대비 " + fmtPct(fromHighPct, false) + " / 저점 대비 +" + fromLowPct.toFixed(1) + "%",
-          tipCompare: "미너비니 기준(고점 -25% 이내 & 저점 +25% 이상) " + (highGood ? "충족" : "미충족"),
-          fitType: highGood ? "GOOD" : "BAD",
-          tipVerdict: highGood ? "● 신고가 영역 매물 소화 양호 (적합)" : "✕ 고점 대비 낙폭 과다 또는 바닥권 (부적합)"
-        }}));
-
-        return cards.join("\\n");
+        return {{ bars: bars.length >= 15 ? bars : null, krxBasic: krxBasic }};
       }}
 
-      // =========================================================
-      // 선로드 외 미등록 전종목 실시간 직통 조회 엔진
-      // =========================================================
-      function buildStockFromBarsClientSide(mkt, tk, name, indices, bars) {{
+      // Yahoo Finance 일봉 차트 수집 (미국 전종목 + 국내 보조)
+      async function fetchYahooBarsViaCors(yfSymbol) {{
+        var syms = [yfSymbol];
+        if (yfSymbol.indexOf(".") !== -1 && !yfSymbol.endsWith(".KS") && !yfSymbol.endsWith(".KQ")) {{
+          syms.push(yfSymbol.replace(/\./g, "-"));
+        }}
+        for (var s = 0; s < syms.length; s++) {{
+          var yhUrl = "https://query1.finance.yahoo.com/v8/finance/chart/" + encodeURIComponent(syms[s]) + "?range=4y&interval=1d";
+          var json = await fetchWithProxies(yhUrl, false);
+          var result = json && json.chart && json.chart.result && json.chart.result[0];
+          if (!result || !result.timestamp || !result.indicators || !result.indicators.quote) continue;
+          var ts = result.timestamp;
+          var q = result.indicators.quote[0];
+          var bars = [];
+          for (var i = 0; i < ts.length; i++) {{
+            if (q.close[i] == null || !isFinite(q.close[i])) continue;
+            var dt = new Date(ts[i] * 1000).toISOString().slice(0, 10);
+            bars.push({{
+              date: dt,
+              open: Number((q.open[i] || q.close[i]).toFixed(2)),
+              high: Number((q.high[i] || q.close[i]).toFixed(2)),
+              low: Number((q.low[i] || q.close[i]).toFixed(2)),
+              close: Number(q.close[i].toFixed(2)),
+              volume: Number(q.volume[i] || 0)
+            }});
+          }}
+          if (bars.length >= 15) return bars;
+        }}
+        return null;
+      }}
+
+      // 실시간 온라인 종목 검색 보완 (로컬 디렉토리에 없는 국내외 전종목 자동 탐색)
+      async function searchRemoteTickerDirectory(query) {{
+        var q = String(query || "").trim();
+        if (!q) return [];
+        var up = q.toUpperCase();
+        if (state.liveSearchCache[up]) return state.liveSearchCache[up];
+        var results = [];
+        var seen = {{}};
+
+        // 1) 네이버 증권 자동완성 API (국내 코스피·코스닥 전종목)
+        try {{
+          var navAcUrl = "https://ac.stock.naver.com/ac?q=" + encodeURIComponent(q) + "&target=stock";
+          var navJson = await fetchWithProxies(navAcUrl, false);
+          var items = (navJson && navJson.items) || [];
+          for (var i = 0; i < items.length; i++) {{
+            var it = items[i];
+            var cd = String(it.code || "").trim();
+            var nm = String(it.name || "").trim();
+            var tp = String(it.typeCode || "").toUpperCase();
+            if (it.nationCode === "KOR" && /^\d{{6}}$/.test(cd) && !seen[cd]) {{
+              if (/[5789]$/.test(cd) || /우$|우B$|스팩|ETF|ETN|리츠/.test(nm)) continue;
+              seen[cd] = true;
+              results.push({{
+                ticker: cd,
+                name: nm,
+                searchKeys: (cd + " " + nm).toUpperCase(),
+                market: "KR",
+                indices: [tp.indexOf("KOSDAQ") !== -1 ? "KOSDAQ" : "KOSPI"]
+              }});
+            }}
+          }}
+        }} catch (e) {{}}
+
+        // 2) Yahoo Finance 검색 API (미국 전종목 티커/영문명)
+        try {{
+          var yhSearchUrl = "https://query2.finance.yahoo.com/v1/finance/search?q=" + encodeURIComponent(q) + "&quotesCount=10&newsCount=0";
+          var yhJson = await fetchWithProxies(yhSearchUrl, false);
+          var quotes = (yhJson && yhJson.quotes) || [];
+          for (var j = 0; j < quotes.length; j++) {{
+            var qt = quotes[j];
+            if (qt.quoteType !== "EQUITY") continue;
+            var sym = String(qt.symbol || "").toUpperCase();
+            if (!sym || sym.indexOf(".") !== -1 || seen[sym]) continue;
+            seen[sym] = true;
+            var nmUs = qt.shortname || qt.longname || sym;
+            var exch = String(qt.exchange || "").toUpperCase();
+            var idxTag = exch.indexOf("NMS") !== -1 || exch.indexOf("NAS") !== -1 ? "NASDAQ" : "NYSE";
+            results.push({{
+              ticker: sym,
+              name: nmUs,
+              searchKeys: (sym + " " + nmUs).toUpperCase(),
+              market: "US",
+              indices: [idxTag]
+            }});
+          }}
+        }} catch (e) {{}}
+
+        state.liveSearchCache[up] = results;
+        return results;
+      }}
+
+      function buildStockFromBarsClientSide(mkt, tk, name, indices, bars, krxBasic) {{
         var closes = bars.map(function (b) {{ return b.close; }});
         var highs = bars.map(function (b) {{ return b.high; }});
         var vols = bars.map(function (b) {{ return b.volume; }});
         var n = closes.length;
-        var price = closes[n - 1];
+        var price = (krxBasic && krxBasic.price > 0) ? krxBasic.price : closes[n - 1];
         var prev = n >= 2 ? closes[n - 2] : price;
-        var chgPct = prev > 0 ? ((price - prev) / prev) * 100 : 0;
+        var chgPct = (krxBasic && isNum(krxBasic.chgPct)) ? krxBasic.chgPct : (prev > 0 ? ((price - prev) / prev) * 100 : 0);
 
         function sma(arr, p) {{
           if (arr.length < p) return arr[arr.length - 1];
@@ -1250,11 +1264,11 @@ full_html = f"""<!DOCTYPE html>
           id: mkt + ":" + tk,
           market: mkt,
           exchange: indices[0] || (mkt === "KR" ? "KOSPI" : "NASDAQ"),
-          session: mkt === "KR" ? "KRX·LIVE" : "US·LIVE",
+          session: mkt === "KR" ? "KRX" : "US",
           ticker: tk,
-          name: name,
+          name: (krxBasic && krxBasic.stockName) ? krxBasic.stockName : name,
           engName: name,
-          sector: mkt === "KR" ? "국내 상장보통주" : "US Equities",
+          sector: mkt === "KR" ? "KRX 상장보통주" : "US Equities",
           indices: indices,
           fetchedAt: window.__MS_DATA__.UPDATED_AT || "실시간",
           dataComplete: true,
@@ -1273,44 +1287,7 @@ full_html = f"""<!DOCTYPE html>
         }};
       }}
 
-      async function fetchYahooBarsViaCors(yfSymbol) {{
-        var yhUrl = "https://query1.finance.yahoo.com/v8/finance/chart/" + encodeURIComponent(yfSymbol) + "?range=4y&interval=1d";
-        var proxyUrls = [
-          "https://api.allorigins.win/raw?url=" + encodeURIComponent(yhUrl),
-          "https://corsproxy.io/?" + encodeURIComponent(yhUrl)
-        ];
-        for (var p = 0; p < proxyUrls.length; p++) {{
-          try {{
-            var ctrl = new AbortController();
-            var timer = setTimeout(function () {{ ctrl.abort(); }}, 6000);
-            var res = await _origFetch(proxyUrls[p], {{ signal: ctrl.signal }});
-            clearTimeout(timer);
-            if (!res.ok) continue;
-            var json = await res.json();
-            var result = json && json.chart && json.chart.result && json.chart.result[0];
-            if (!result || !result.timestamp || !result.indicators || !result.indicators.quote) continue;
-            var ts = result.timestamp;
-            var q = result.indicators.quote[0];
-            var bars = [];
-            for (var i = 0; i < ts.length; i++) {{
-              if (q.close[i] == null || !isFinite(q.close[i])) continue;
-              var dt = new Date(ts[i] * 1000).toISOString().slice(0, 10);
-              bars.push({{
-                date: dt,
-                open: Number((q.open[i] || q.close[i]).toFixed(2)),
-                high: Number((q.high[i] || q.close[i]).toFixed(2)),
-                low: Number((q.low[i] || q.close[i]).toFixed(2)),
-                close: Number(q.close[i].toFixed(2)),
-                volume: Number(q.volume[i] || 0)
-              }});
-            }}
-            if (bars.length >= 20) return bars;
-          }} catch (e) {{}}
-        }}
-        return null;
-      }}
-
-      async function openStockByTickerOrQuery(tickerOrQuery, mktHint) {{
+      async function openStockByTickerOrQuery(tickerOrQuery, mktHint, nameHint) {{
         var q = String(tickerOrQuery || "").trim();
         if (!q) return;
         var dd = document.getElementById("search-dropdown");
@@ -1319,6 +1296,7 @@ full_html = f"""<!DOCTYPE html>
         var up = q.toUpperCase();
         var loadedAll = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
 
+        // 1) 이미 로드된 종목 즉시 매칭
         var hit = loadedAll.find(function (x) {{
           return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up;
         }});
@@ -1330,35 +1308,59 @@ full_html = f"""<!DOCTYPE html>
           return;
         }}
 
+        // 2) 로컬 디렉토리 매칭
         var dirList = window.__MS_DATA__.DIR || [];
         var dirItem = dirList.find(function (x) {{
-          return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up || String(x.searchKeys || "").indexOf(up) !== -1;
+          return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up;
+        }}) || dirList.find(function (x) {{
+          return String(x.searchKeys || "").indexOf(up) !== -1;
         }});
 
+        // 3) 로컬에도 없으면 온라인 자동완성 API(네이버·야후)로 실시간 종목코드 탐색
+        if (!dirItem && !/^\d{{6}}$/.test(up) && !/^[A-Z0-9.-]{{1,6}}$/.test(up)) {{
+          var mainRootPre = document.getElementById("main-root");
+          if (mainRootPre) {{
+            mainRootPre.innerHTML = "<div class=\\"p-12 text-center bg-[#131A2A] border border-emerald-500/40 rounded-2xl text-sm text-emerald-300 font-bold\\">🔍 '" + esc(q) + "' 종목코드 실시간 탐색 중...</div>";
+          }}
+          var remoteHits = await searchRemoteTickerDirectory(q);
+          if (remoteHits && remoteHits.length > 0) {{
+            dirItem = remoteHits[0];
+          }}
+        }}
+
         var targetTk = dirItem ? dirItem.ticker : up;
-        var targetName = dirItem ? dirItem.name : q;
+        var targetName = nameHint || (dirItem ? dirItem.name : q);
         var isKr = (mktHint === "KR") || (dirItem && dirItem.market === "KR") || /^\d{{6}}$/.test(targetTk) || /[가-힣]/.test(q);
         var targetMkt = isKr ? "KR" : "US";
         var targetIndices = dirItem ? dirItem.indices : (isKr ? ["KOSPI"] : ["NASDAQ"]);
 
         var mainRoot = document.getElementById("main-root");
         if (mainRoot) {{
-          mainRoot.innerHTML = "<div class=\\"p-12 text-center bg-[#131A2A] border border-emerald-500/40 rounded-2xl space-y-2\\"><div class=\\"text-sm text-emerald-300 font-bold\\">⏳ '" + esc(targetName) + " (" + esc(targetTk) + ")' 실시간 일봉 및 5대 투자대가 검증 데이터를 불러오는 중...</div><div class=\\"text-xs text-slate-400\\">최대 5~6초 소요되며 완료 즉시 리포트가 열립니다.</div></div>";
+          mainRoot.innerHTML = "<div class=\\"p-12 text-center bg-[#131A2A] border border-emerald-500/40 rounded-2xl space-y-2\\"><div class=\\"text-sm text-emerald-300 font-bold\\">⏳ '" + esc(targetName) + " (" + esc(targetTk) + ")' " + (isKr ? "KRX 정규장" : "미국 시장") + " 일봉 및 5대 대가 정밀진단 중...</div><div class=\\"text-xs text-slate-400\\">다중 데이터 소스로 조회하며 완료 즉시 리포트가 열립니다.</div></div>";
         }}
 
         var bars = null;
+        var krxBasic = null;
+
         if (isKr && /^\d{{6}}$/.test(targetTk)) {{
-          var firstSuffix = (targetIndices.indexOf("KOSDAQ") !== -1) ? ".KQ" : ".KS";
-          var secondSuffix = firstSuffix === ".KQ" ? ".KS" : ".KQ";
-          bars = await fetchYahooBarsViaCors(targetTk + firstSuffix);
-          if (!bars) bars = await fetchYahooBarsViaCors(targetTk + secondSuffix);
+          // 국내: 네이버 일봉 + KRX 정규장 가격 우선 수집, 실패 시 Yahoo(.KS/.KQ) 폴백
+          var navRes = await fetchNaverKrBarsAndKrxPrice(targetTk);
+          bars = navRes.bars;
+          krxBasic = navRes.krxBasic;
+          if (!bars) {{
+            var firstSuffix = (targetIndices.indexOf("KOSDAQ") !== -1) ? ".KQ" : ".KS";
+            var secondSuffix = firstSuffix === ".KQ" ? ".KS" : ".KQ";
+            bars = await fetchYahooBarsViaCors(targetTk + firstSuffix);
+            if (!bars) bars = await fetchYahooBarsViaCors(targetTk + secondSuffix);
+          }}
         }} else {{
+          // 미국: Yahoo Finance 일봉 수집
           bars = await fetchYahooBarsViaCors(targetTk);
         }}
 
-        if (bars && bars.length >= 20) {{
+        if (bars && bars.length >= 15) {{
           window.__MS_DATA__.BARS[targetTk.toUpperCase()] = bars;
-          var newRec = buildStockFromBarsClientSide(targetMkt, targetTk.toUpperCase(), targetName, targetIndices, bars);
+          var newRec = buildStockFromBarsClientSide(targetMkt, targetTk.toUpperCase(), targetName, targetIndices, bars, krxBasic);
           state.stocksByMarket[targetMkt].unshift(newRec);
           state.market = targetMkt;
           state.selectedStock = newRec;
@@ -1366,9 +1368,140 @@ full_html = f"""<!DOCTYPE html>
           if (state.ai.open) renderAiDrawer();
         }} else {{
           if (mainRoot) {{
-            mainRoot.innerHTML = "<div class=\\"p-10 text-center bg-[#131A2A] border border-rose-500/40 rounded-2xl space-y-3\\"><div class=\\"text-sm font-bold text-rose-300\\">⚠ '" + esc(targetName) + " (" + esc(targetTk) + ")'의 실시간 시세를 가져오지 못했습니다.</div><div class=\\"text-xs text-slate-400\\">상장폐지 종목이거나 영문 티커 표기가 다를 수 있습니다. 목록으로 돌아가 다시 검색해 주세요.</div><div><button type=\\"button\\" data-action=\\"back-to-list\\" class=\\"px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold\\">← 목록으로 돌아가기</button></div></div>";
+            mainRoot.innerHTML = "<div class=\\"p-10 text-center bg-[#131A2A] border border-rose-500/40 rounded-2xl space-y-3\\"><div class=\\"text-sm font-bold text-rose-300\\">⚠ '" + esc(targetName) + " (" + esc(targetTk) + ")'의 일봉 시세를 가져오지 못했습니다.</div><div class=\\"text-xs text-slate-400\\">정확한 6자리 종목코드(예: 005930) 또는 미국 영문 티커(예: AAPL, GLW)로 다시 검색해 주세요.</div><div><button type=\\"button\\" data-action=\\"back-to-list\\" class=\\"px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold\\">← 목록으로 돌아가기</button></div></div>";
           }}
         }}
+      }}
+
+      // =========================================================
+      // 9개 투자지표 카드 호버 말풍선(Tooltip) 생성기
+      // =========================================================
+      function renderMetricCardWithTooltip(opts) {{
+        var fitCls = opts.fitType === "GOOD"
+          ? "text-emerald-300"
+          : (opts.fitType === "WARN" ? "text-amber-300" : "text-rose-300");
+        var html = [];
+        html.push("<div class=\\"group relative bg-[#131A2A] hover:bg-[#182236] border border-[#1E293B] hover:border-indigo-400/60 rounded-xl p-3 cursor-help transition-colors\\">");
+        html.push("  <div class=\\"flex items-center justify-between gap-1\\"><span class=\\"text-[10px] " + (opts.titleCls || "text-slate-400") + "\\">" + esc(opts.title) + "</span><span class=\\"text-[10px] text-slate-500 group-hover:text-indigo-300\\">ⓘ</span></div>");
+        html.push("  <div class=\\"font-bold mt-0.5 truncate " + (opts.valCls || "text-white") + "\\">" + esc(opts.displayVal) + "</div>");
+        html.push("  <div class=\\"hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-2 w-60 p-3 rounded-xl bg-[#090D16] border border-indigo-400/70 shadow-2xl z-[80] text-[11px] leading-relaxed pointer-events-none whitespace-normal\\">");
+        html.push("    <div class=\\"font-extrabold text-white border-b border-slate-800 pb-1 mb-1.5\\">" + esc(opts.tipHeader) + "</div>");
+        html.push("    <div class=\\"text-slate-300\\">• " + esc(opts.tipCompare) + "</div>");
+        html.push("    <div class=\\"mt-1 font-extrabold " + fitCls + "\\">" + esc(opts.tipVerdict) + "</div>");
+        html.push("  </div>");
+        html.push("</div>");
+        return html.join("");
+      }}
+
+      function buildMetricCardsHtml(stock) {{
+        var cards = [];
+
+        var perValid = stock.per > 0;
+        var perGood = perValid && stock.per <= 20;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "PER / PBR",
+          displayVal: (perValid ? stock.per.toFixed(1) : "N/A") + " / " + stock.pbr.toFixed(2),
+          tipHeader: "PER " + (perValid ? stock.per.toFixed(1) + "배" : "적자") + " · PBR " + stock.pbr.toFixed(2) + "배",
+          tipCompare: perValid ? ("가치주 기준(PER ≤20배) 대비 " + (stock.per <= 20 ? "낮음 (저평가)" : "높음 (성장프리미엄 반영)")) : "순이익 적자로 PER 산출 불가",
+          fitType: perGood ? "GOOD" : (perValid ? "WARN" : "BAD"),
+          tipVerdict: perGood ? "● 밸류에이션 매력 높음 (투자 적합)" : (perValid ? "▲ 고성장주 여부 병행 확인 필요" : "✕ 적자 기업 (피터 린치 부적합)")
+        }}));
+
+        var psrValid = stock.psr > 0;
+        var psrGood = psrValid && stock.psr <= 1.5;
+        var psrWarn = psrValid && stock.psr <= 2.2;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "PSR (피셔)",
+          titleCls: "text-purple-300 font-bold",
+          valCls: "text-purple-200",
+          displayVal: psrValid ? (stock.psr.toFixed(2) + "배") : "N/A",
+          tipHeader: "PSR (피셔) : " + (psrValid ? stock.psr.toFixed(2) + "배" : "N/A"),
+          tipCompare: psrValid ? ("켄 피셔 기준(≤1.5배) 대비 " + (psrGood ? "낮음 (저평가 구간)" : "높음 (" + (stock.psr - 1.5).toFixed(2) + "배 초과)")) : "매출 데이터 부족",
+          fitType: psrGood ? "GOOD" : (psrWarn ? "WARN" : "BAD"),
+          tipVerdict: psrGood ? "● 켄 피셔 슈퍼스톡 기준 적합" : (psrWarn ? "▲ 주의 구간 (2.2배 이하)" : "✕ 켄 피셔 기준 부적합")
+        }}));
+
+        var pegyValid = stock.pegy > 0 && stock.pegy < 50;
+        var pegyGood = pegyValid && stock.pegy <= 1.0;
+        var pegyWarn = pegyValid && stock.pegy <= 1.3;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "PEGY / 배당",
+          displayVal: (pegyValid ? stock.pegy.toFixed(2) : "N/A") + " / " + fmtPct(stock.divYield, false),
+          tipHeader: "PEGY " + (pegyValid ? stock.pegy.toFixed(2) : "N/A") + " · 배당 " + fmtPct(stock.divYield, false),
+          tipCompare: pegyValid ? ("피터 린치 기준(≤1.0) 대비 " + (pegyGood ? "낮음 (성장+배당 대비 저평가)" : "높음 (" + (stock.pegy - 1.0).toFixed(2) + " 초과)")) : "이익성장률 또는 PER 미달",
+          fitType: pegyGood ? "GOOD" : (pegyWarn ? "WARN" : "BAD"),
+          tipVerdict: pegyGood ? "● 피터 린치 GARP 기준 적합" : (pegyWarn ? "▲ 주의 구간 (1.3 이하)" : "✕ 피터 린치 기준 부적합")
+        }}));
+
+        var roeGood = stock.roe >= 17 && stock.debtRatio <= 80;
+        var roeWarn = stock.roe >= 12 && stock.debtRatio <= 100;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "ROE / 부채비율",
+          displayVal: fmtPct(stock.roe, false) + " / " + fmtPct(stock.debtRatio, false),
+          tipHeader: "ROE " + fmtPct(stock.roe, false) + " · 부채비율 " + fmtPct(stock.debtRatio, false),
+          tipCompare: "오닐 ROE 기준(≥17%) " + (stock.roe >= 17 ? "충족" : "미달") + " · 부채 기준(≤80%) " + (stock.debtRatio <= 80 ? "안정" : "높음"),
+          fitType: roeGood ? "GOOD" : (roeWarn ? "WARN" : "BAD"),
+          tipVerdict: roeGood ? "● 수익성·재무안정성 모두 적합" : (roeWarn ? "▲ 수익성 또는 부채 일부 보완 필요" : "✕ 자본효율·재무건전성 부적합")
+        }}));
+
+        var rsGood = stock.rsRating >= 80;
+        var rsWarn = stock.rsRating >= 70;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "RS 상대강도",
+          valCls: rsGood ? "text-emerald-300" : "text-slate-200",
+          displayVal: Math.round(stock.rsRating) + "점",
+          tipHeader: "RS 상대강도 : " + Math.round(stock.rsRating) + "점 / 99점",
+          tipCompare: "오닐 주도주 기준(≥80점) 대비 " + (rsGood ? "높음 (시장 상위 20% 주도주)" : "낮음 (" + (80 - Math.round(stock.rsRating)) + "점 부족)"),
+          fitType: rsGood ? "GOOD" : (rsWarn ? "WARN" : "BAD"),
+          tipVerdict: rsGood ? "● 윌리엄 오닐 모멘텀 기준 적합" : (rsWarn ? "▲ 모멘텀 회복 관찰 구간" : "✕ 시장 대비 상대 약세 (부적합)")
+        }}));
+
+        var above50 = stock.price > stock.ma50;
+        var gap50 = stock.ma50 > 0 ? ((stock.price - stock.ma50) / stock.ma50 * 100) : 0;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "50일선",
+          displayVal: fmtPrice(stock.ma50, stock.market),
+          tipHeader: "50일 이평선 : " + fmtPrice(stock.ma50, stock.market),
+          tipCompare: "현재가 대비 " + fmtPct(gap50, true) + " (" + (above50 ? "50일선 위 지지" : "50일선 하회") + ")",
+          fitType: above50 ? "GOOD" : "BAD",
+          tipVerdict: above50 ? "● 중기 추세 양호 (리버모어·미너비니 적합)" : "✕ 중기 추세 이탈 (관망 권장)"
+        }}));
+
+        var above150 = stock.price > stock.ma150 && stock.ma50 > stock.ma150;
+        var gap150 = stock.ma150 > 0 ? ((stock.price - stock.ma150) / stock.ma150 * 100) : 0;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "150일선",
+          displayVal: fmtPrice(stock.ma150, stock.market),
+          tipHeader: "150일 이평선 : " + fmtPrice(stock.ma150, stock.market),
+          tipCompare: "현재가 대비 " + fmtPct(gap150, true) + " · 50일선>150일선 " + (stock.ma50 > stock.ma150 ? "정배열" : "역배열"),
+          fitType: above150 ? "GOOD" : "BAD",
+          tipVerdict: above150 ? "● 미너비니 2단계 상승 추세 적합" : "✕ 중장기 이평선 정배열 미충족"
+        }}));
+
+        var above200 = stock.price > stock.ma200 && stock.ma200Slope > 0;
+        var warn200 = stock.ma200GapPct >= -10.0;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "200일선",
+          displayVal: fmtPrice(stock.ma200, stock.market),
+          tipHeader: "200일 이평선 : " + fmtPrice(stock.ma200, stock.market),
+          tipCompare: "200일선 괴리 " + fmtPct(stock.ma200GapPct, true) + " · 기울기 " + (stock.ma200Slope > 0 ? "우상향(상승)" : "하락"),
+          fitType: above200 ? "GOOD" : (warn200 ? "WARN" : "BAD"),
+          tipVerdict: above200 ? "● 장기 상승 추세 확인 (투자 적합)" : (warn200 ? "▲ 켄 피셔 하방 허용치(≥-10%) 이내" : "✕ 장기 하락 추세 구간 (부적합)")
+        }}));
+
+        var fromHighPct = stock.high52w > 0 ? ((stock.price - stock.high52w) / stock.high52w * 100) : 0;
+        var fromLowPct = stock.low52w > 0 ? ((stock.price - stock.low52w) / stock.low52w * 100) : 0;
+        var highGood = (stock.price >= stock.high52w * 0.75) && (stock.price >= stock.low52w * 1.25);
+        cards.push(renderMetricCardWithTooltip({{
+          title: "52주 고 / 저",
+          displayVal: fmtPrice(stock.high52w, stock.market) + " / " + fmtPrice(stock.low52w, stock.market),
+          tipHeader: "52주 고점 대비 " + fmtPct(fromHighPct, false) + " / 저점 대비 +" + fromLowPct.toFixed(1) + "%",
+          tipCompare: "미너비니 기준(고점 -25% 이내 & 저점 +25% 이상) " + (highGood ? "충족" : "미충족"),
+          fitType: highGood ? "GOOD" : "BAD",
+          tipVerdict: highGood ? "● 신고가 영역 매물 소화 양호 (적합)" : "✕ 고점 대비 낙폭 과다 또는 바닥권 (부적합)"
+        }}));
+
+        return cards.join("\\n");
       }}
 
       // =========================================================
@@ -1789,7 +1922,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("        <button type=\\"button\\" data-action=\\"back-to-list\\" class=\\"px-3 py-1 rounded-lg text-xs font-bold bg-[#0B0F19] border border-[#1E293B] text-slate-300 hover:text-white\\">← 목록으로</button>");
         html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-500/20 text-blue-300\\">" + esc(stock.market) + " · " + esc(stock.ticker) + "</span>");
         html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/20 text-emerald-300\\">" + (stock.passCount || 0) + "/5 관왕</span>");
-        html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-amber-300\\">" + esc(stock.session || "LIVE") + "</span>");
+        html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-amber-300\\">" + esc(stock.session || "KRX") + "</span>");
         html.push("      </div>");
         html.push("      <h2 class=\\"text-xl sm:text-2xl font-extrabold text-white\\">" + esc(stock.name) + "</h2>");
         html.push("      <p class=\\"text-xs text-slate-400\\">" + esc(stock.indices.join(" · ")) + " · " + esc(stock.sector || "보통주") + " · 기준 " + esc(stock.fetchedAt || "") + " <span class=\\"text-indigo-300 ml-1\\">(아래 각 지표에 마우스를 올리면 기준 대비 해석 말풍선이 표시됩니다)</span></p>");
@@ -1804,7 +1937,6 @@ full_html = f"""<!DOCTYPE html>
         html.push("    </div>");
         html.push("  </div>");
 
-        // 9개 핵심 지표 카드 (마우스 오버 말풍선 포함)
         html.push("  <div class=\\"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs tabular-nums overflow-visible\\">");
         html.push(buildMetricCardsHtml(stock));
         html.push("  </div>");
@@ -1916,7 +2048,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("      <button type=\\"button\\" data-action=\\"toggle-warn-btn\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold border " + (state.includeWarn ? "bg-amber-500/20 text-amber-300 border-amber-500/40" : "bg-[#0B0F19] text-slate-400 border-[#1E293B]") + "\\">▲ 주의(임박) 포함</button>");
         html.push("      <button type=\\"button\\" data-action=\\"reset-universe\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold bg-[#0B0F19] hover:bg-slate-800 text-slate-200 border border-[#1E293B]\\">전체 보기</button>");
         html.push("    </div>");
-        html.push("    <span class=\\"px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-semibold text-[11px]\\">보통주 전용 (ETF·우선주·스팩·리츠 제외)</span>");
+        html.push("    <span class=\\"px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-semibold text-[11px]\\">보통주 전용 (KRX 정규장 기준)</span>");
         html.push("  </div>");
 
         var cards = [
@@ -1979,7 +2111,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("      <thead class=\\"bg-[#0B0F19]/90 text-slate-400 border-b border-[#1E293B]\\">");
         html.push("        <tr>");
         html.push("          <th class=\\"px-4 py-3 cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"name\\">종목</th>");
-        html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"price\\">현재가</th>");
+        html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"price\\">현재가 (KRX)</th>");
         html.push("          <th class=\\"px-3 py-3 text-center cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"passCount\\">5대 대가 (오·린·미·리·피)</th>");
         html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"rsRating\\">RS</th>");
         html.push("          <th class=\\"px-3 py-3 text-right cursor-pointer hover:text-white\\" data-action=\\"sort\\" data-key=\\"per\\">PER</th>");
@@ -1995,9 +2127,8 @@ full_html = f"""<!DOCTYPE html>
           var s = slice[ri];
           var chgCls = isNum(s.changePct) && s.changePct >= 0 ? "text-emerald-400" : "text-rose-400";
           var st = s.statuses || {{}};
-          var nxtTag = (s.session && s.session.indexOf("NXT") !== -1) ? "<span class=\\"ml-1 px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold\\">NXT</span>" : "";
           html.push("        <tr class=\\"hover:bg-slate-800/40 transition-colors cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\">");
-          html.push("          <td class=\\"px-4 py-3\\"><div class=\\"font-bold text-white\\">" + esc(s.name) + nxtTag + "</div><div class=\\"text-[11px] text-slate-400\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices.join("/"))) : "") + "</div></td>");
+          html.push("          <td class=\\"px-4 py-3\\"><div class=\\"font-bold text-white\\">" + esc(s.name) + "</div><div class=\\"text-[11px] text-slate-400\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices.join("/"))) : "") + "</div></td>");
           html.push("          <td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold text-white\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] font-semibold " + chgCls + "\\">" + fmtPct(s.changePct, true) + "</div></td>");
           html.push("          <td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st.fisher, "피") + "<span class=\\"ml-1 font-extrabold tabular-nums " + ((s.passCount || 0) >= 3 ? "text-emerald-300" : "text-slate-300") + "\\">" + (s.passCount || 0) + "/5</span></div></td>");
           html.push("          <td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (isNum(s.rsRating) && s.rsRating >= 80 ? "text-emerald-300" : "text-slate-300") + "\\">" + Math.round(s.rsRating) + "</td>");
@@ -2027,6 +2158,7 @@ full_html = f"""<!DOCTYPE html>
         renderMain();
       }}
 
+      var searchDebounceTimer = null;
       function renderSearchDropdown(q) {{
         var dd = document.getElementById("search-dropdown");
         if (!dd) return;
@@ -2051,19 +2183,44 @@ full_html = f"""<!DOCTYPE html>
         }}
 
         var merged = prefixHits.concat(containsHits).slice(0, 15);
-        var rows = merged.map(function (it) {{
+        drawDropdownItems(dd, merged, loadedMap, rawQ);
+
+        // 로컬 결과가 3개 미만이면 온라인 API(네이버·야후)에서도 추가 검색
+        if (merged.length < 3) {{
+          clearTimeout(searchDebounceTimer);
+          searchDebounceTimer = setTimeout(async function () {{
+            var remote = await searchRemoteTickerDirectory(rawQ);
+            if (!remote || remote.length === 0) return;
+            var curVal = (document.getElementById("global-search-input") || {{}}).value || "";
+            if (curVal.trim().toUpperCase() !== query) return;
+            var existSet = {{}};
+            merged.forEach(function (x) {{ existSet[x.ticker.toUpperCase()] = true; }});
+            var combined = merged.slice();
+            remote.forEach(function (r) {{
+              if (!existSet[r.ticker.toUpperCase()]) {{
+                existSet[r.ticker.toUpperCase()] = true;
+                combined.push(r);
+              }}
+            }});
+            drawDropdownItems(dd, combined.slice(0, 15), loadedMap, rawQ);
+          }}, 220);
+        }}
+      }}
+
+      function drawDropdownItems(dd, items, loadedMap, rawQ) {{
+        var rows = items.map(function (it) {{
           var loadedObj = loadedMap[it.ticker.toUpperCase()];
           var mktFlag = it.market === "KR"
-            ? "<span class=\\"px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[10px] font-bold mr-1.5\\">KR</span>"
+            ? "<span class=\\"px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[10px] font-bold mr-1.5\\">KRX</span>"
             : "<span class=\\"px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold mr-1.5\\">US</span>";
           var idxBadge = (it.indices || []).join(" · ");
           var statusTag = loadedObj
             ? "<span class=\\"text-emerald-300 font-bold\\">" + loadedObj.passCount + "/5관왕 ⚡</span>"
             : "<span class=\\"text-blue-300 text-[11px] font-semibold\\">실시간 진단 ↗</span>";
-          return "<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(it.ticker) + "\\" data-market=\\"" + esc(it.market) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs hover:bg-slate-800 flex items-center justify-between border-b border-[#1E293B]\\"><span>" + mktFlag + "<strong class=\\"text-white\\">" + esc(it.name) + "</strong> <span class=\\"text-slate-400 ml-1.5\\">" + esc(it.ticker) + " · " + esc(idxBadge) + "</span></span>" + statusTag + "</button>";
+          return "<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(it.ticker) + "\\" data-name=\\"" + esc(it.name) + "\\" data-market=\\"" + esc(it.market) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs hover:bg-slate-800 flex items-center justify-between border-b border-[#1E293B]\\"><span>" + mktFlag + "<strong class=\\"text-white\\">" + esc(it.name) + "</strong> <span class=\\"text-slate-400 ml-1.5\\">" + esc(it.ticker) + " · " + esc(idxBadge) + "</span></span>" + statusTag + "</button>";
         }});
 
-        rows.push("<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(rawQ) + "\\" data-market=\\"\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-950/35 hover:bg-emerald-900/50 text-emerald-300 font-bold flex items-center justify-between\\"><span>🔍 '" + esc(rawQ) + "' 실시간 전종목 검색 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
+        rows.push("<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(rawQ) + "\\" data-name=\\"" + esc(rawQ) + "\\" data-market=\\"\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-950/35 hover:bg-emerald-900/50 text-emerald-300 font-bold flex items-center justify-between\\"><span>🔍 '" + esc(rawQ) + "' 실시간 전종목 검색 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
         dd.innerHTML = rows.join("");
         dd.classList.remove("hidden");
       }}
@@ -2078,8 +2235,8 @@ full_html = f"""<!DOCTYPE html>
         var prefix = dirList.find(function (x) {{ return x.ticker.toUpperCase().indexOf(up) === 0 || x.name.toUpperCase().indexOf(up) === 0; }});
         var partial = dirList.find(function (x) {{ return String(x.searchKeys || "").indexOf(up) !== -1; }});
         var target = exact || prefix || partial;
-        if (target) openStockByTickerOrQuery(target.ticker, target.market);
-        else openStockByTickerOrQuery(q, "");
+        if (target) openStockByTickerOrQuery(target.ticker, target.market, target.name);
+        else openStockByTickerOrQuery(q, "", q);
       }}
 
       // =========================================================
@@ -2553,7 +2710,11 @@ full_html = f"""<!DOCTYPE html>
             return;
           }}
           if (act === "pick-dir-item") {{
-            openStockByTickerOrQuery(el.getAttribute("data-ticker"), el.getAttribute("data-market"));
+            openStockByTickerOrQuery(
+              el.getAttribute("data-ticker"),
+              el.getAttribute("data-market"),
+              el.getAttribute("data-name")
+            );
             return;
           }}
           if (act === "open-portfolio-backtest") {{ state.backtest.open = true; state.backtest.mode = "PORTFOLIO"; state.backtest.market = state.market; renderBacktestModal(); executeBacktest(); return; }}

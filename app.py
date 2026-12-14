@@ -41,7 +41,7 @@ st.markdown("""
         overflow: hidden !important;
     }
     .block-container {
-        padding: 4px 8px 0 !important;
+        padding: 0 !important;
         margin: 0 !important;
         max-width: 100% !important;
         height: 100vh !important;
@@ -51,9 +51,9 @@ st.markdown("""
         border: none !important;
         display: block !important;
         width: 100% !important;
-        height: calc(100vh - 64px) !important;
-        min-height: calc(100vh - 64px) !important;
-        max-height: calc(100vh - 64px) !important;
+        height: 100vh !important;
+        min-height: 100vh !important;
+        max-height: 100vh !important;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -81,7 +81,7 @@ def is_valid_kr_common_stock(code, name):
     return True
 
 # =========================================================
-# 4. 코스피·코스닥 & 미국 통합 마스터 디렉토리
+# 3. 코스피·코스닥 & 미국 통합 마스터 디렉토리
 # =========================================================
 BUILTIN_KR_MASTER = [
     ("005930", "삼성전자", "KOSPI"), ("000660", "SK하이닉스", "KOSPI"), ("373220", "LG에너지솔루션", "KOSPI"),
@@ -334,13 +334,12 @@ def get_global_common_directory():
     return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 5. 실시간 시세 & 재무 데이터 수집 (서버에서만 수집, 가짜 기본값 없음)
+# 4. 실시간 시세 & 재무 데이터 수집 (현재가 × 시총 연동)
 # =========================================================
 UA = {"User-Agent": "Mozilla/5.0"}
 FUND_TTL = 3600 * 6
 
 def num(v):
-    """숫자로 바꿀 수 없으면 None (0이나 임의값으로 채우지 않는다)."""
     if v is None:
         return None
     try:
@@ -364,7 +363,6 @@ def first_of(*vals):
     return None
 
 def parse_eok(text):
-    """'2조 6,650억' -> 26650.0 (억원)"""
     s = str(text or "").replace(",", "").replace(" ", "")
     jo = re.search(r"(\d+)조", s)
     eok = re.search(r"(\d+)억", s)
@@ -388,7 +386,6 @@ def fetch_naver_kr_realtime(code):
             "date": str(data.get("localTradedAt") or "")[:10], "name": data.get("stockName")}
 
 def fetch_naver_bars(code):
-    """네이버 수정주가 일봉."""
     try:
         url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count=950&requestType=0"
         r = requests.get(url, headers=UA, timeout=5)
@@ -405,7 +402,6 @@ def fetch_naver_bars(code):
         return None
 
 def naver_table(code, period):
-    """period: annual | quarter. 컨센서스(추정치) 열은 버리고 확정 실적만 {항목: [과거→최근]}."""
     info = (naver_json(code, f"finance/{period}") or {}).get("financeInfo") or {}
     keys = sorted(t.get("key") for t in info.get("trTitleList", []) if t.get("key") and t.get("isConsensus") != "Y")
     out = {}
@@ -423,7 +419,6 @@ def t_sum4(tbl, name):
     return sum(vals) if len(vals) == 4 and all(v is not None for v in vals) else None
 
 def yf_row(df, *names):
-    """yfinance 재무제표에서 한 항목을 최근→과거 순 Series로."""
     if df is None or getattr(df, "empty", True):
         return pd.Series(dtype=float)
     for n in names:
@@ -434,7 +429,6 @@ def yf_row(df, *names):
     return pd.Series(dtype=float)
 
 def ttm(q, a, *names):
-    """최근 4개 분기 합. 분기가 비어 있으면 최근 연간값."""
     s = yf_row(q, *names)
     if len(s) >= 4 and (s.index[0] - s.index[3]).days <= 300:
         return float(s.iloc[:4].sum())
@@ -467,7 +461,6 @@ def yf_statements(yf_ticker):
     q_bs, a_bs = safe("quarterly_balance_sheet"), safe("balance_sheet")
     q_cf, a_cf = safe("quarterly_cashflow"), safe("cashflow")
 
-    # ADR 등: 재무제표 통화와 주가 통화가 다르면 환산
     cur, fin = info.get("currency"), info.get("financialCurrency")
     fx = 1.0
     if cur and fin and cur != fin:
@@ -508,7 +501,6 @@ def yf_statements(yf_ticker):
     return d
 
 def fetch_fundamentals(mkt, code, yf_ticker):
-    """가격과 무관한 원자료만 모은다. 비율은 매번 현재가로 다시 계산한다."""
     try:
         d = yf_statements(yf_ticker)
     except Exception:
@@ -539,7 +531,6 @@ def get_fundamentals(cache, mkt, code, yf_ticker):
     if hit and time.time() - hit[0] < FUND_TTL:
         return hit[1]
     d = fetch_fundamentals(mkt, code, yf_ticker)
-    # 수집에 실패한 결과는 캐시하지 않고 다음에 다시 시도
     if d.get("rev") is not None or d.get("eps_ttm") is not None:
         cache[yf_ticker] = (time.time(), d)
     return d
@@ -549,7 +540,6 @@ def fundamentals_cache():
     return {}
 
 def compute_ratios(mkt, price, d):
-    """현재가 기준으로 밸류에이션 계산. 계산 불가 항목은 None."""
     mcap = None
     if mkt == "KR" and d.get("n_mcap_eok") and d.get("n_px"):
         mcap = d["n_mcap_eok"] * 1e8 * price / d["n_px"]
@@ -580,9 +570,8 @@ def compute_ratios(mkt, price, d):
         roe = d["ni"] / equity * 100
     debt = d.get("n_debt")
     if debt is None and d.get("liab") is not None and equity and equity > 0:
-        debt = d["liab"] / equity * 100   # 부채비율 = 부채총계 / 자본총계
+        debt = d["liab"] / equity * 100
 
-    # 마법공식: EY = EBIT / EV, ROIC = EBIT / (순운전자본 + 순유형자산). 금융업은 제외
     ey = roic = None
     ebit = d.get("ebit")
     if ebit is not None and not d.get("financial"):
@@ -610,7 +599,6 @@ def compute_ratios(mkt, price, d):
             "div": div, "eps_q": eps_q, "eps_y": eps_y, "rev_g": d.get("rev_g"), "pegy": pegy, "ocf": d.get("ocf")}
 
 def apply_realtime(df, rt):
-    """실시간 현재가를 일봉에도 반영해 이평선·RS·피벗이 같은 가격을 쓰게 한다."""
     if not rt or not rt.get("date"):
         return df
     day, px = pd.Timestamp(rt["date"]), rt["price"]
@@ -724,7 +712,7 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, fund
     return rec, bars
 
 # =========================================================
-# 6. 초기 배치 선로드 유니버스
+# 5. 초기 배치 선로드 유니버스
 # =========================================================
 INITIAL_KR = [
     ("097950.KS", "097950", "CJ제일제당", ["KOSPI"], "음식료"), ("012330.KS", "012330", "현대모비스", ["KOSPI"], "자동차부품"),
@@ -850,7 +838,6 @@ def load_one(cache, mkt, item):
 
 @st.cache_data(ttl=300, show_spinner="시세·재무제표를 수집하는 중입니다 (첫 실행은 몇 분 걸릴 수 있습니다)")
 def build_universe(items):
-    """items: ((mkt, (yf_ticker, code, name, indices, sector)), ...)"""
     cache = fundamentals_cache()
     now_str = (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
     yf_tickers = [u[0] for _, u in items] + ["^KS11", "^GSPC"]
@@ -886,26 +873,44 @@ def resolve_query(q, kr_dir, us_dir):
         elif re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,6}", up):
             hit = {"ticker": up.replace(".", "-"), "name": up, "market": "US", "indices": ["NYSE"]}
         else:
+            # 네이버 자동완성 API fallback
+            try:
+                r_ac = requests.get("https://ac.stock.naver.com/ac", params={"q": q, "target": "stock"}, headers=UA, timeout=3)
+                for it in (r_ac.json().get("items") or []):
+                    cd, nm = str(it.get("code", "")).strip(), str(it.get("name", "")).strip()
+                    if it.get("nationCode") == "KOR" and is_valid_kr_common_stock(cd, nm):
+                        hit = {"ticker": cd, "name": nm, "market": "KR", "indices": ["KOSDAQ" if "KOSDAQ" in str(it.get("typeCode", "")).upper() else "KOSPI"]}
+                        break
+            except Exception:
+                pass
+        if hit is None:
             return None
     mkt, tk = hit["market"], hit["ticker"]
     yf_t = tk if mkt == "US" else tk + (".KQ" if "KOSDAQ" in hit["indices"] else ".KS")
     return (mkt, (yf_t, tk, hit["name"], tuple(hit["indices"]), hit.get("sector", "상장보통주")))
 
+# =========================================================
+# 6. Query Params 기반 백엔드 조회 및 새로고침 처리 (상단 검은 바 제거)
+# =========================================================
 kr_dir, us_dir = get_global_common_directory()
 base_items = tuple((m, (u[0], u[1], u[2], tuple(u[3]), u[4])) for m, lst in (("KR", INITIAL_KR), ("US", INITIAL_US)) for u in lst)
 extra = st.session_state.setdefault("extra", [])
 
-col_q, col_info, col_r = st.columns([6, 2, 2])
-query = col_q.text_input("종목 추가 조회", placeholder="목록에 없는 종목: 이름·코드·티커 입력 후 Enter", label_visibility="collapsed")
-if col_r.button("🔄 시세·재무 새로고침", use_container_width=True):
+if st.query_params.get("refresh") == "1":
     build_universe.clear()
     fundamentals_cache().clear()
+    try:
+        del st.query_params["refresh"]
+    except Exception:
+        pass
 
+query = st.query_params.get("q", "").strip()
 open_id = ""
+lookup_warn = ""
 if query:
     item = resolve_query(query, kr_dir, us_dir)
     if item is None:
-        st.warning(f"'{query}' 종목을 찾지 못했습니다.")
+        lookup_warn = f"'{query}' 종목을 찾지 못했습니다. 정확한 6자리 종목코드 또는 티커를 입력해 주세요."
     else:
         if item not in base_items and item not in extra:
             extra.append(item)
@@ -913,18 +918,13 @@ if query:
 
 stocks_by_mkt, bars_by_ticker, updated_at, bench_ret, load_errors = build_universe(base_items + tuple(extra))
 
-LABELS = {"per": "PER", "pbr": "PBR", "psr": "PSR", "roe": "ROE", "debtRatio": "부채비율",
-          "ocfTtm": "영업현금흐름", "earningsYield": "EY", "roic": "ROIC", "epsGrowthQ": "분기 EPS성장", "epsGrowthY": "연간 EPS성장"}
-with col_info.popover("데이터 점검", use_container_width=True):
-    recs = stocks_by_mkt["KR"] + stocks_by_mkt["US"]
-    sel = next((r for r in recs if r["id"] == open_id), None)
-    if sel:
-        st.write(f"**{sel['name']}** 현재가 {sel['price']:,}")
-        st.table(pd.DataFrame({"값": [str(sel[k]) if sel[k] is not None else "없음" for k in LABELS]}, index=list(LABELS.values())))
-    missing = [r["name"] for r in recs if not r["dataComplete"]]
-    st.write(f"재무 데이터 일부 누락 {len(missing)}종목: {', '.join(missing) or '없음'}")
-    if load_errors:
-        st.write("불러오기 실패: " + " / ".join(load_errors))
+all_recs = stocks_by_mkt["KR"] + stocks_by_mkt["US"]
+missing_names = [r["name"] for r in all_recs if not r["dataComplete"]]
+audit_info = {
+    "missingCount": len(missing_names),
+    "missingList": missing_names[:30],
+    "loadErrors": load_errors[:10]
+}
 
 payload_json = json.dumps({
     "KR": {"ok": True, "source": "네이버 KRX 보통주 스캐너", "fetchedAt": updated_at, "verifiedDb": {"updatedAt": updated_at, "stocks": stocks_by_mkt["KR"]}},
@@ -934,11 +934,13 @@ payload_json = json.dumps({
     "BENCH": bench_ret,
     "UPDATED_AT": updated_at,
     "OPEN": open_id,
+    "LOOKUP_WARN": lookup_warn,
+    "AUDIT": audit_info,
     "GEMINI_KEY": gemini_api_key
 }, ensure_ascii=False).replace("</", "<\\/")
 
 # =========================================================
-# 7. 프론트엔드 (전종목 실시간 재무제표 파서 연동)
+# 7. 프론트엔드 (통합 검색바 + 스크롤 시 테이블 헤더 정확 고정)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -950,23 +952,39 @@ full_html = f"""<!DOCTYPE html>
   <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {{
-      --bg-app: #F6F5F0; --bg-header: rgba(246, 245, 240, 0.96); --bg-card: #FFFFFF; --bg-sub: #EFEDE6; --bg-hover: #E7E4DA;
+      --bg-app: #F6F5F0; --bg-header: #F6F5F0; --bg-card: #FFFFFF; --bg-sub: #EFEDE6; --bg-hover: #E7E4DA;
       --border-main: #DCD8CC; --border-strong: #C5C0B2; --text-primary: #111827; --text-secondary: #374151; --text-muted: #6B7280;
       --accent-gold: #D97706; --accent-green: #059669; --accent-red: #DC2626; --accent-blue: #1D4ED8; --accent-purple: #7C3AED;
       --card-shadow: 0 2px 8px rgba(17, 24, 39, 0.04);
     }}
     body.theme-onyx {{
-      --bg-app: #07090D; --bg-header: rgba(7, 9, 13, 0.96); --bg-card: #11151C; --bg-sub: #0B0E14; --bg-hover: #19202B;
+      --bg-app: #07090D; --bg-header: #07090D; --bg-card: #11151C; --bg-sub: #0B0E14; --bg-hover: #19202B;
       --border-main: #2A3241; --border-strong: #3B4659; --text-primary: #F8FAFC; --text-secondary: #CBD5E1; --text-muted: #94A3B8;
       --accent-gold: #F59E0B; --accent-green: #22C55E; --accent-red: #F43F5E; --accent-blue: #38BDF8; --accent-purple: #C084FC;
       --card-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
     }}
-    html, body {{ height: 100vh; margin: 0; padding: 0; overflow: hidden; background-color: var(--bg-app); color: var(--text-primary); font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif; transition: background-color 0.2s ease, color 0.2s ease; }}
+    html, body {{
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      background-color: var(--bg-app);
+      color: var(--text-primary);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }}
     .tabular-nums {{ font-variant-numeric: tabular-nums; }}
     .fv-header {{ background-color: var(--bg-header); border-bottom: 1px solid var(--border-main); }}
     .fv-card {{ background-color: var(--bg-card); border: 1px solid var(--border-main); box-shadow: var(--card-shadow); }}
     .fv-sub {{ background-color: var(--bg-sub); border: 1px solid var(--border-main); }}
-    .fv-sticky-th {{ background-color: var(--bg-sub); box-shadow: inset 0 -1px 0 var(--border-main); }}
+    .fv-sticky-th {{
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background-color: var(--bg-sub);
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.06), inset 0 -1px 0 var(--border-strong);
+    }}
     .fv-input {{ background-color: var(--bg-card); border: 1px solid var(--border-strong); color: var(--text-primary); }}
     .fv-input::placeholder {{ color: var(--text-muted); }}
     .fv-row:hover {{ background-color: var(--bg-hover); }}
@@ -1000,10 +1018,11 @@ full_html = f"""<!DOCTYPE html>
     }};
   </script>
 </head>
-<body class="h-screen flex flex-col antialiased overflow-hidden">
-  <header class="shrink-0 z-40 fv-header backdrop-blur-md">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 space-y-2.5">
-      <div class="flex items-center justify-between gap-3">
+<body class="antialiased">
+  <!-- 상단 헤더 (스크롤 시 자연스럽게 위로 올라가며, 테이블 헤더가 상단에 고정됨) -->
+  <header class="fv-header">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <button id="brand-home-btn" type="button" class="flex items-center gap-3 text-left group">
           <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-extrabold shadow-sm">FV</div>
           <div>
@@ -1014,18 +1033,21 @@ full_html = f"""<!DOCTYPE html>
             <p id="header-subtitle" class="text-[11px] fv-text-muted">윌리엄 오닐 · 피터 린치 · 마크 미너비니 · 제시 리버모어 · 켄 피셔 5대 투자대가 보통주 AI 검증</p>
           </div>
         </button>
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
           <button id="theme-toggle-btn" type="button" data-action="toggle-theme" class="px-3 py-2 rounded-xl text-xs font-extrabold fv-card fv-text-main hover:opacity-85 transition-all">🌙 다크(오닉스)</button>
           <button id="toggle-ai-btn" type="button" data-action="toggle-ai-drawer" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white transition-all shadow-sm">✨ Gemini AI 질문</button>
           <button id="open-backtest-btn" type="button" data-action="open-portfolio-backtest" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 fv-gold transition-colors">📊 백테스트</button>
           <button id="toggle-guide-btn" type="button" class="hidden sm:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">⚙ 5대 기준</button>
-          <button id="reload-btn" type="button" class="p-2 rounded-xl fv-card fv-text-sub hover:opacity-80 transition-colors" title="홈으로">↻</button>
+          <button id="toggle-audit-btn" type="button" data-action="toggle-audit" class="hidden md:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">📋 데이터 점검</button>
+          <button id="hard-refresh-btn" type="button" data-action="hard-refresh" class="px-2.5 py-2 rounded-xl fv-card fv-text-sub hover:opacity-80 transition-colors text-xs font-bold" title="실시간 시세·재무 새로고침">↻ 새로고침</button>
         </div>
       </div>
+
+      <!-- 통합 전종목 검색바 (기존 목록 + 미등록 종목 즉시 서버 조회) -->
       <div id="search-wrapper" class="relative">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
-            <input id="global-search-input" type="text" autocomplete="off" placeholder="국내(KRX)·미국 전종목 검색 (한 글자만 쳐도 자동완성: 삼, 현, 아, 에이피알, 코닝, GLW, TSLA...)" class="w-full px-4 py-2 text-sm rounded-xl fv-input focus:border-emerald-500 outline-none" />
+            <input id="global-search-input" type="text" autocomplete="off" placeholder="국내(KRX)·미국 전종목 검색 및 신규 조회 (한 글자만 쳐도 자동완성: 삼, 현, 아, 에이피알, 코닝, GLW, TSLA...)" class="w-full px-4 py-2 text-sm rounded-xl fv-input focus:border-emerald-500 outline-none" />
           </div>
           <button id="search-submit-btn" type="button" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors shrink-0 shadow-sm">정밀진단</button>
         </div>
@@ -1034,13 +1056,12 @@ full_html = f"""<!DOCTYPE html>
     </div>
   </header>
 
-  <div id="main-scroll-container" class="flex-1 overflow-y-auto">
-    <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4"></main>
-    <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-5 mt-2 border-t border-[var(--border-main)] text-[11px] fv-text-muted flex flex-col sm:flex-row justify-between gap-2">
-      <span>FitValue Investing · KRX(코스피·코스닥) 정규장 기준 · 다우 · 나스닥 · S&amp;P 500 상장 보통주 AI 검증</span>
-      <span>ETF · ETN · 우선주 · 스팩 · 리츠는 자동 제외되며 순수 보통주만 검색 및 분석됩니다.</span>
-    </footer>
-  </div>
+  <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4"></main>
+
+  <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-5 mt-2 border-t border-[var(--border-main)] text-[11px] fv-text-muted flex flex-col sm:flex-row justify-between gap-2">
+    <span>FitValue Investing · 실시간 현재가×상장주식수(시총) · 최근 4분기(TTM) 확정 실적 연동</span>
+    <span>ETF · ETN · 우선주 · 스팩 · 리츠는 자동 제외되며 순수 보통주만 검색 및 분석됩니다.</span>
+  </footer>
 
   <div id="backtest-modal-root" style="display:none;" class="hidden fixed inset-0 z-[100] bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"></div>
   <div id="ai-drawer-root" style="display:none;" class="fixed top-0 right-0 bottom-0 z-[110] w-full sm:w-[450px] fv-card border-l border-indigo-500/40 shadow-2xl flex flex-col pb-12"></div>
@@ -1060,8 +1081,8 @@ full_html = f"""<!DOCTYPE html>
         comboSelected: {{ oneil: false, lynch: false, minervini: false, livermore: false, fisher: false, greenblatt: false }},
         minCrowns: 0, includeWarn: false, shortTrendMode: false,
         sortKey: "passCount", sortDir: "desc", visibleLimit: 120,
-        selectedStock: null, showGuide: false, loading: false,
-        stocksByMarket: {{ KR: [], US: [] }}, metaByMarket: {{ KR: null, US: null }}, liveSearchCache: {{}},
+        selectedStock: null, showGuide: false, showAudit: false, loading: false,
+        stocksByMarket: {{ KR: [], US: [] }}, metaByMarket: {{ KR: null, US: null }},
         ai: {{
           open: false,
           apiKey: window.__MS_DATA__.GEMINI_KEY || localStorage.getItem("fv_gemini_key") || "",
@@ -1119,7 +1140,7 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // 다중 프록시 & 실시간 KRX / 미국 전종목 재무 + 차트 수집 엔진
+      // 통합 검색: 이미 로드된 종목은 즉시 열기, 미등록 종목은 부모 URL ?q= 로 백엔드 직결 조회
       // =========================================================
       function openStockByTickerOrQuery(tickerOrQuery, mktHint, nameHint) {{
         var q = String(tickerOrQuery || "").trim();
@@ -1129,9 +1150,25 @@ full_html = f"""<!DOCTYPE html>
         var up = q.toUpperCase();
         var loadedAll = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
         var hit = loadedAll.find(function (x) {{ return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up; }});
-        if (hit) {{ state.market = hit.market; state.selectedStock = hit; renderMain(); if (state.ai.open) renderAiDrawer(); return; }}
+        if (hit) {{
+          state.market = hit.market;
+          state.selectedStock = hit;
+          renderMain();
+          window.scrollTo({{ top: 0, behavior: "smooth" }});
+          if (state.ai.open) renderAiDrawer();
+          return;
+        }}
         var root = document.getElementById("main-root");
-        if (root) root.innerHTML = "<div class=\\"p-10 text-center fv-card rounded-2xl text-sm font-bold\\">'" + esc(nameHint || q) + "' 은(는) 아직 불러오지 않은 종목입니다. 화면 맨 위 '종목 추가 조회' 칸에 입력하고 Enter를 눌러 주세요.</div>";
+        if (root) {{
+          root.innerHTML = "<div class=\\"p-12 text-center fv-card rounded-2xl space-y-2\\"><div class=\\"text-sm fv-up font-bold\\">⏳ '" + esc(nameHint || q) + "' 실시간 현재가·시총 및 TTM 재무제표를 불러오는 중입니다...</div><div class=\\"text-xs fv-text-muted\\">잠시만 기다려 주세요.</div></div>";
+        }}
+        try {{
+          var targetUrl = new URL(window.parent.location.href);
+          targetUrl.searchParams.set("q", q);
+          window.parent.location.href = targetUrl.toString();
+        }} catch (err) {{
+          window.location.href = "?q=" + encodeURIComponent(q);
+        }}
       }}
 
       // =========================================================
@@ -1465,9 +1502,7 @@ full_html = f"""<!DOCTYPE html>
       function getFilteredStocks(marketStocks) {{
         var activeKeysAll = getActiveMasterKeys();
         var list = getIndexScoped(marketStocks).filter(function (s) {{
-          if (state.shortTrendMode) {{
-            return isShortTermTrendMomentum(s);
-          }}
+          if (state.shortTrendMode) return isShortTermTrendMomentum(s);
           if (state.filterMode === "PIPELINE") {{
             var stg = Number(state.stageFilter || 0);
             return stg > 0 ? (getDynamicPipelineStage(s) >= stg) : true;
@@ -1509,6 +1544,15 @@ full_html = f"""<!DOCTYPE html>
           "<div class=\\"fv-sub rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold fv-blue\\">3. 마크 미너비니 (SEPA)</div><div class=\\"fv-text-sub\\">트렌드 템플릿 8원칙 정배열 · 주간변동성 ≤ 6.5% · 월간 ≤ 9.5%</div></div>" +
           "<div class=\\"fv-sub rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold fv-down\\">4. 제시 리버모어 (PIVOT)</div><div class=\\"fv-text-sub\\">피벗 저항선 -2% ~ +10% 돌파 · 거래량 배수 ≥ 1.5x</div></div>" +
           slot5Guide + "</div></section>";
+      }}
+
+      function renderAuditPanel() {{
+        var au = window.__MS_DATA__.AUDIT || {{ missingCount: 0, missingList: [], loadErrors: [] }};
+        return "<section class=\\"fv-card border-blue-500/40 rounded-2xl p-4 space-y-2 text-xs\\">" +
+          "<div class=\\"flex items-center justify-between\\"><span class=\\"font-extrabold fv-text-main\\">📋 실시간 시세·재무 데이터 점검</span><button type=\\"button\\" data-action=\\"close-audit\\" class=\\"px-2 py-0.5 rounded fv-sub fv-text-sub font-bold\\">✕ 닫기</button></div>" +
+          "<div class=\\"fv-text-sub\\">• 재무제표 일부 누락 종목 (" + au.missingCount + "개): " + esc((au.missingList || []).join(", ") || "없음") + "</div>" +
+          (au.loadErrors && au.loadErrors.length ? ("<div class=\\"fv-down\\">• 수집 예외: " + esc(au.loadErrors.join(" / ")) + "</div>") : "") +
+          "</section>";
       }}
 
       var chartInstance = null;
@@ -1613,7 +1657,7 @@ full_html = f"""<!DOCTYPE html>
         var root = document.getElementById("main-root");
         if (!root) return;
         if (state.selectedStock) {{
-          root.innerHTML = (state.showGuide ? renderGuidePanel() : "") + renderDetailView(state.selectedStock);
+          root.innerHTML = (state.showGuide ? renderGuidePanel() : "") + (state.showAudit ? renderAuditPanel() : "") + renderDetailView(state.selectedStock);
           mountLightweightChart(state.selectedStock);
           return;
         }}
@@ -1626,7 +1670,11 @@ full_html = f"""<!DOCTYPE html>
         var filtered = getFilteredStocks(marketStocks);
 
         var html = [];
+        if (window.__MS_DATA__.LOOKUP_WARN) {{
+          html.push("<div class=\\"p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-bold fv-gold flex items-center justify-between\\"><span>⚠ " + esc(window.__MS_DATA__.LOOKUP_WARN) + "</span><button type=\\"button\\" onclick=\\"this.parentElement.remove()\\" class=\\"underline\\">닫기</button></div>");
+        }}
         if (state.showGuide) html.push(renderGuidePanel());
+        if (state.showAudit) html.push(renderAuditPanel());
 
         html.push("<section class=\\"flex flex-wrap items-center justify-between gap-3\\">");
         html.push("  <div class=\\"inline-flex p-1 rounded-2xl fv-card\\">");
@@ -1737,21 +1785,21 @@ full_html = f"""<!DOCTYPE html>
           : "• PSR(주가매출비율): 시가총액 ÷ 연간 매출액 (≤1.5배 통과)";
         var dot5Label = s5Key === "greenblatt" ? "그" : "피";
 
-        html.push("<section class=\\"fv-card rounded-2xl overflow-visible\\">");
-        html.push("  <div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex flex-wrap items-center justify-between gap-2 text-xs\\"><div class=\\"font-bold fv-text-main\\">스크리닝 결과 <span class=\\"fv-up tabular-nums\\">" + filtered.length.toLocaleString() + "</span>개 보통주</div><div class=\\"fv-text-muted\\">아래로 스크롤해도 상단 항목 헤더가 고정됩니다 · 종목 클릭 시 정밀진단</div></div>");
+        html.push("<section class=\\"fv-card rounded-2xl\\">");
+        html.push("  <div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex flex-wrap items-center justify-between gap-2 text-xs\\"><div class=\\"font-bold fv-text-main\\">스크리닝 결과 <span class=\\"fv-up tabular-nums\\">" + filtered.length.toLocaleString() + "</span>개 보통주</div><div class=\\"fv-text-muted\\">아래로 스크롤하면 종목·현재가·5대 대가 항목 헤더가 화면 상단에 고정됩니다</div></div>");
         var slice = filtered.slice(0, state.visibleLimit);
-        html.push("  <div class=\\"overflow-x-auto overflow-y-visible\\"><table class=\\"w-full text-left border-collapse text-xs\\">");
+        html.push("  <table class=\\"w-full text-left border-collapse text-xs\\">");
         html.push("    <thead><tr>");
-        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-4 py-3 fv-text-muted font-bold cursor-pointer\\" data-action=\\"sort\\" data-key=\\"name\\">종목</th>");
-        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"price\\">현재가 (KRX)</th>");
-        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center cursor-pointer\\" data-action=\\"sort\\" data-key=\\"passCount\\">5대 대가 (오·린·미·리·" + dot5Label + ")</th>");
-        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"rsRating\\">RS</th>");
-        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"per\\">PER</th>");
-        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pegy\\">PEGY</th>");
-        html.push("      <th class=\\"group sticky top-0 z-30 fv-sticky-th px-3 py-3 font-extrabold text-center cursor-help fv-purple\\" data-action=\\"sort\\" data-key=\\"" + (s5Key === "greenblatt" ? "roic" : "psr") + "\\"><span class=\\"inline-flex items-center justify-center gap-1\\">" + col5Header + " <span class=\\"text-[10px] opacity-75\\">ⓘ</span></span><div class=\\"hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-1 w-64 p-3 rounded-xl fv-card border-2 border-purple-500/70 shadow-2xl z-[90] text-[11px] font-normal text-left leading-relaxed pointer-events-none whitespace-normal\\"><div class=\\"font-extrabold fv-purple border-b border-[var(--border-main)] pb-1 mb-1\\">" + esc(col5TooltipTitle) + "</div><div class=\\"fv-text-sub whitespace-pre-line\\">" + esc(col5TooltipBody) + "</div></div></th>");
-        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"debtRatio\\">부채비율</th>");
-        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pivotGapPct\\">피벗/거래량</th>");
-        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center\\">도구</th>");
+        html.push("      <th class=\\"fv-sticky-th px-4 py-3 fv-text-muted font-bold cursor-pointer rounded-tl-none\\" data-action=\\"sort\\" data-key=\\"name\\">종목</th>");
+        html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"price\\">현재가 (KRX)</th>");
+        html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center cursor-pointer\\" data-action=\\"sort\\" data-key=\\"passCount\\">5대 대가 (오·린·미·리·" + dot5Label + ")</th>");
+        html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"rsRating\\">RS</th>");
+        html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"per\\">PER</th>");
+        html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pegy\\">PEGY</th>");
+        html.push("      <th class=\\"group fv-sticky-th px-3 py-3 font-extrabold text-center cursor-help fv-purple\\" data-action=\\"sort\\" data-key=\\"" + (s5Key === "greenblatt" ? "roic" : "psr") + "\\"><span class=\\"inline-flex items-center justify-center gap-1\\">" + col5Header + " <span class=\\"text-[10px] opacity-75\\">ⓘ</span></span><div class=\\"hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-1 w-64 p-3 rounded-xl fv-card border-2 border-purple-500/70 shadow-2xl z-[90] text-[11px] font-normal text-left leading-relaxed pointer-events-none whitespace-normal\\"><div class=\\"font-extrabold fv-purple border-b border-[var(--border-main)] pb-1 mb-1\\">" + esc(col5TooltipTitle) + "</div><div class=\\"fv-text-sub whitespace-pre-line\\">" + esc(col5TooltipBody) + "</div></div></th>");
+        html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"debtRatio\\">부채비율</th>");
+        html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pivotGapPct\\">피벗/거래량</th>");
+        html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center\\">도구</th>");
         html.push("    </tr></thead>");
         html.push("    <tbody class=\\"divide-y divide-[var(--border-main)]\\">");
         for (var ri = 0; ri < slice.length; ri++) {{
@@ -1761,7 +1809,7 @@ full_html = f"""<!DOCTYPE html>
             : ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (s.psr > 0 && s.psr <= 1.5 ? "fv-purple" : "fv-text-muted") + "\\">" + (s.psr > 0 ? s.psr.toFixed(2) : "N/A") + "</td>");
           html.push("<tr class=\\"fv-row transition-colors cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\"><td class=\\"px-4 py-3\\"><div class=\\"font-bold fv-text-main\\">" + esc(s.name) + "</div><div class=\\"text-[11px] fv-text-muted\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices.join("/"))) : "") + "</div></td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold fv-text-main\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] font-semibold " + chgCls + "\\">" + fmtPct(s.changePct, true) + "</div></td><td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st[s5Key], dot5Label) + "<span class=\\"ml-1 font-extrabold tabular-nums " + (pCnt >= 3 ? "fv-up" : "fv-text-sub") + "\\">" + pCnt + "/5</span></div></td><td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (isNum(s.rsRating) && s.rsRating >= 80 ? "fv-up" : "fv-text-sub") + "\\">" + Math.round(s.rsRating) + "</td><td class=\\"px-3 py-3 text-right tabular-nums font-bold fv-text-main\\">" + (s.per > 0 ? s.per.toFixed(1) : "N/A") + "</td><td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + (isNum(s.pegy) && s.pegy < 50 ? s.pegy.toFixed(2) : "N/A") + "</td>" + col5ValHtml + "<td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + fmtPct(s.debtRatio, false) + "</td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"fv-text-main\\">" + fmtPct(s.pivotGapPct, true) + "</div><div class=\\"text-[10px] font-bold " + (s.volRatio >= 1.5 ? "fv-down" : "fv-text-muted") + "\\">" + s.volRatio.toFixed(1) + "x</div></td><td class=\\"px-3 py-3 text-center\\"><button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(s.ticker) + "\\" data-name=\\"" + esc(s.name) + "\\" data-market=\\"" + esc(s.market) + "\\" class=\\"px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 fv-gold text-[11px] font-bold\\">백테스트</button></td></tr>");
         }}
-        html.push("</tbody></table></div></section>");
+        html.push("    </tbody></table></section>");
         root.innerHTML = html.join("\\n");
       }}
 
@@ -1774,7 +1822,6 @@ full_html = f"""<!DOCTYPE html>
         state.loading = false; renderMain();
       }}
 
-      var searchDebounceTimer = null;
       function renderSearchDropdown(q) {{
         var dd = document.getElementById("search-dropdown");
         if (!dd) return;
@@ -1796,10 +1843,10 @@ full_html = f"""<!DOCTYPE html>
         var rows = items.map(function (it) {{
           var loadedObj = loadedMap[it.ticker.toUpperCase()];
           var mktFlag = it.market === "KR" ? "<span class=\\"px-1.5 py-0.5 rounded bg-blue-500/15 fv-blue text-[10px] font-bold mr-1.5\\">KRX</span>" : "<span class=\\"px-1.5 py-0.5 rounded bg-emerald-500/15 fv-up text-[10px] font-bold mr-1.5\\">US</span>";
-          var statusTag = loadedObj ? "<span class=\\"fv-up font-bold\\">" + getDynamicPassCount(loadedObj) + "/5관왕 ⚡</span>" : "<span class=\\"fv-blue text-[11px] font-semibold\\">실시간 진단 ↗</span>";
+          var statusTag = loadedObj ? "<span class=\\"fv-up font-bold\\">" + getDynamicPassCount(loadedObj) + "/5관왕 ⚡</span>" : "<span class=\\"fv-blue text-[11px] font-semibold\\">실시간 조회·추가 ↗</span>";
           return "<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(it.ticker) + "\\" data-name=\\"" + esc(it.name) + "\\" data-market=\\"" + esc(it.market) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs fv-row flex items-center justify-between border-b border-[var(--border-main)]\\"><span>" + mktFlag + "<strong class=\\"fv-text-main\\">" + esc(it.name) + "</strong> <span class=\\"fv-text-muted ml-1.5\\">" + esc(it.ticker) + " · " + esc((it.indices || []).join(" · ")) + "</span></span>" + statusTag + "</button>";
         }});
-        rows.push("<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(rawQ) + "\\" data-name=\\"" + esc(rawQ) + "\\" data-market=\\"\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-500/10 hover:bg-emerald-500/20 fv-up font-bold flex items-center justify-between\\"><span>🔍 '" + esc(rawQ) + "' 실시간 전종목 검색 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
+        rows.push("<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(rawQ) + "\\" data-name=\\"" + esc(rawQ) + "\\" data-market=\\"\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-500/10 hover:bg-emerald-500/20 fv-up font-bold flex items-center justify-between\\"><span>🔍 '" + esc(rawQ) + "' 실시간 시세·시총 조회 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
         dd.innerHTML = rows.join(""); dd.classList.remove("hidden");
       }}
 
@@ -2056,6 +2103,18 @@ full_html = f"""<!DOCTYPE html>
         var el = e.target.closest("[data-action]");
         if (!el) return;
         var act = el.getAttribute("data-action");
+        if (act === "hard-refresh") {{
+          try {{
+            var u = new URL(window.parent.location.href);
+            u.searchParams.set("refresh", "1");
+            window.parent.location.href = u.toString();
+          }} catch (err) {{
+            window.location.href = "?refresh=1";
+          }}
+          return;
+        }}
+        if (act === "toggle-audit") {{ state.showAudit = !state.showAudit; renderMain(); return; }}
+        if (act === "close-audit") {{ state.showAudit = false; renderMain(); return; }}
         if (act === "switch-slot5") {{
           e.stopPropagation();
           state.slot5Master = state.slot5Master === "fisher" ? "greenblatt" : "fisher";
@@ -2107,7 +2166,7 @@ full_html = f"""<!DOCTYPE html>
           state.comboLogic = "AND"; state.minCrowns = mc; state.shortTrendMode = false; state.sortKey = "passCount"; state.sortDir = "desc"; renderMain(); return;
         }}
         if (act === "sort") {{ var sk = el.getAttribute("data-key"); if (state.sortKey === sk) state.sortDir = state.sortDir === "desc" ? "asc" : "desc"; else {{ state.sortKey = sk; state.sortDir = "desc"; }} renderMain(); return; }}
-        if (act === "select-stock") {{ var sid = el.getAttribute("data-id"), found = state.stocksByMarket.KR.concat(state.stocksByMarket.US).find(function (x) {{ return x.id === sid; }}); if (found) {{ state.selectedStock = found; renderMain(); if (state.ai.open) renderAiDrawer(); }} return; }}
+        if (act === "select-stock") {{ var sid = el.getAttribute("data-id"), found = state.stocksByMarket.KR.concat(state.stocksByMarket.US).find(function (x) {{ return x.id === sid; }}); if (found) {{ state.selectedStock = found; renderMain(); window.scrollTo({{ top: 0, behavior: "smooth" }}); if (state.ai.open) renderAiDrawer(); }} return; }}
         if (act === "back-to-list") {{ state.selectedStock = null; renderMain(); if (state.ai.open) renderAiDrawer(); return; }}
         if (act === "close-guide") {{ state.showGuide = false; renderMain(); return; }}
       }});
@@ -2120,7 +2179,6 @@ full_html = f"""<!DOCTYPE html>
 
       document.getElementById("brand-home-btn").addEventListener("click", function () {{ state.selectedStock = null; renderMain(); }});
       document.getElementById("toggle-guide-btn").addEventListener("click", function () {{ state.showGuide = !state.showGuide; renderMain(); }});
-      document.getElementById("reload-btn").addEventListener("click", function () {{ state.selectedStock = null; renderMain(); }});
       document.getElementById("search-submit-btn").addEventListener("click", handleSearchSubmit);
 
       var searchInp = document.getElementById("global-search-input");

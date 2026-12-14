@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -11,14 +12,20 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 # =========================================================
-# 1. Streamlit 기본 여백 제거 (원래 헤더 내부 검색바 풀스크린 UI)
+# 1. 페이지 설정 및 API 키 로드
 # =========================================================
 st.set_page_config(
-    page_title="FitValue Investing — 5대 투자 대가 보통주 AI 검증",
+    page_title="FitValue Investing — 5대 투자 대가 AI 검증 & Gemini 애널리스트",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
+
+gemini_api_key = ""
+try:
+    gemini_api_key = st.secrets.get("GEMINI_API_KEY", "") or os.environ.get("GEMINI_API_KEY", "")
+except Exception:
+    gemini_api_key = os.environ.get("GEMINI_API_KEY", "")
 
 st.markdown("""
 <style>
@@ -47,10 +54,7 @@ ETF_BRANDS = (
 def is_valid_kr_common_stock(code, name):
     if not re.match(r"^\d{6}$", str(code)):
         return False
-    # 한국 우선주 코드 끝자리(5, 7, 8, 9) 제외 (단, 일부 일반주 예외 제외)
-    if code[-1] in ("5", "7", "8", "9") and code not in ("005935",):
-        return False
-    if code.endswith("5"):
+    if code[-1] in ("5", "7", "8", "9"):
         return False
     up_name = str(name).upper().strip()
     if up_name.endswith("우") or up_name.endswith("우B") or up_name.endswith("우C") or "(전환)" in up_name:
@@ -61,10 +65,9 @@ def is_valid_kr_common_stock(code, name):
     return True
 
 # =========================================================
-# 3. 기본 검증 펀더멘털 맵 (주요 핵심 종목 정밀 보정용)
+# 3. 기본 검증 펀더멘털 맵 (지니언스 · 안랩 포함)
 # =========================================================
 VERIFIED_FUND_MAP = {
-    # 국내 핵심주
     "005850": (7.1, 0.83, 0.42, 12.1, 13.4, -108.8, -2.4, 9.1, 6.1, 3200),
     "012330": (6.8, 0.58, 0.44, 9.4, 42.5, 28.0, 24.0, 11.2, 2.1, 48000),
     "005930": (11.4, 1.12, 1.35, 10.8, 26.4, 145.0, 120.0, 22.5, 2.3, 450000),
@@ -88,7 +91,8 @@ VERIFIED_FUND_MAP = {
     "277810": (65.0, 11.20, 18.50, 17.5, 18.4, 58.0, 49.0, 42.0, 0.0, 210),
     "108490": (42.0, 5.40, 9.20, 13.8, 22.1, 45.0, 38.0, 31.5, 0.0, 150),
     "307950": (22.4, 2.75, 1.12, 14.6, 54.0, 28.0, 24.0, 17.8, 0.9, 2600),
-    "263860": (17.8, 2.60, 2.85, 18.4, 24.5, 36.0, 31.0, 21.4, 1.3, 180),
+    "263860": (17.8, 2.60, 2.85, 18.4, 24.5, 36.0, 31.0, 21.4, 1.3, 180),   # 지니언스
+    "053800": (24.5, 2.35, 2.40, 11.2, 29.0, 12.0, 14.0, 9.5, 1.2, 340),    # 안랩
     "012750": (11.8, 1.28, 0.85, 12.4, 31.2, 12.5, 11.0, 8.4, 4.1, 3100),
     "030520": (10.6, 1.05, 1.25, 11.8, 36.8, 31.0, 26.0, 16.2, 3.2, 520),
     "207940": (48.0, 6.10, 14.20, 14.2, 46.5, 29.0, 25.0, 21.5, 0.0, 16000),
@@ -103,7 +107,6 @@ VERIFIED_FUND_MAP = {
     "138040": (8.1, 1.45, 1.32, 21.5, 79.0, 21.0, 19.5, 14.0, 4.9, 24000),
     "033780": (11.5, 1.32, 1.95, 13.4, 34.2, 15.8, 14.2, 11.2, 5.1, 12500),
     "003230": (16.8, 4.85, 2.95, 32.1, 41.0, 82.0, 74.0, 44.5, 0.8, 3900),
-    # 미국 핵심주
     "NVDA": (13.7, 22.4, 14.20, 85.2, 22.4, 107.7, 98.0, 103.2, 0.61, 64000),
     "AMD": (24.5, 3.85, 7.40, 18.5, 12.4, 48.0, 42.0, 26.5, 0.0, 3400),
     "TSM": (19.8, 6.40, 8.90, 29.5, 28.0, 52.0, 46.0, 36.0, 1.4, 48000),
@@ -135,34 +138,26 @@ US_KO_NAMES = {
     "SMCI": "슈퍼마이크로컴퓨터", "VRT": "버티브", "CRWV": "코어위브",
     "NBIS": "네비우스 그룹", "ALAB": "아스테라 랩스", "AAPL": "애플",
     "MSFT": "마이크로소프트", "AMZN": "아마존", "META": "메타 플랫폼스",
-    "GOOGL": "알파벳 A", "GOOG": "알파벳 C", "ORCL": "오라클",
-    "CRM": "세일즈포스", "ADBE": "어도비", "PLTR": "팔란티어",
-    "NOW": "서비스나우", "APP": "앱러빈", "PANW": "팔로알토 네트웍스",
-    "CRWD": "크라우드스트라이크", "NET": "클라우드플레어", "LLY": "일라이릴리",
-    "UNH": "유나이티드헬스", "ISRG": "인튜이티브 서지컬", "JNJ": "존슨앤존슨",
-    "WMT": "월마트", "COST": "코스트코", "NFLX": "넷플릭스",
-    "UBER": "우버", "JPM": "JP모건 체이스", "V": "비자", "MA": "마스터카드",
+    "GOOGL": "알파벳 A", "ORCL": "오라클", "CRM": "세일즈포스",
+    "ADBE": "어도비", "PLTR": "팔란티어", "NOW": "서비스나우",
+    "APP": "앱러빈", "PANW": "팔로알토 네트웍스", "CRWD": "크라우드스트라이크",
+    "NET": "클라우드플레어", "LLY": "일라이릴리", "UNH": "유나이티드헬스",
+    "ISRG": "인튜이티브 서지컬", "JNJ": "존슨앤존슨", "WMT": "월마트",
+    "COST": "코스트코", "NFLX": "넷플릭스", "UBER": "우버",
+    "JPM": "JP모건 체이스", "V": "비자", "MA": "마스터카드",
     "PYPL": "페이팔", "HOOD": "로빈후드", "COIN": "코인베이스",
     "GEV": "GE 버노바", "CEG": "컨스텔레이션 에너지", "RKLB": "로켓랩",
-    "BE": "블룸에너지", "IONQ": "아이온큐", "TSLA": "테슬라",
-    "BA": "보잉", "CAT": "캐터필러", "GS": "골드만삭스", "HD": "홈디포",
-    "MCD": "맥도날드", "KO": "코카콜라", "PG": "프록터앤갬블", "DIS": "디즈니"
+    "BE": "블룸에너지", "IONQ": "아이온큐", "TSLA": "테슬라"
 }
 
 # =========================================================
-# 4. 전 상장 보통주 마스터 인덱스 수집 (코스피·코스닥·다우·나스닥·S&P 500)
+# 4. 전 상장 보통주 마스터 인덱스 수집
 # =========================================================
 @st.cache_data(ttl=3600 * 6)
 def get_global_common_directory():
-    """
-    자동완성용 전체 상장 보통주 디렉토리 구축 (ETF/우선주/스팩 제외):
-    - 국내: 코스피·코스닥 상장 보통주
-    - 미국: 다우존스(DOW) + 나스닥(NASDAQ) + S&P 500 상장 보통주
-    """
     kr_dir = []
     seen_kr = set()
 
-    # 1) 국내: 네이버 금융 시가총액 페이지 병렬 크롤링 (코스피 상위 600 + 코스닥 상위 600 보통주)
     def fetch_naver_page(args):
         sosok, mkt, page = args
         url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok={sosok}&page={page}"
@@ -192,21 +187,11 @@ def get_global_common_directory():
                     seen_kr.add(item["ticker"])
                     kr_dir.append(item)
 
-    # 기본 핵심주 누락 방지 보강
-    for code, vals in VERIFIED_FUND_MAP.items():
-        if re.match(r"^\d{6}$", code) and code not in seen_kr:
-            seen_kr.add(code)
-            kr_dir.append({"ticker": code, "name": code, "market": "KR", "indices": ["KOSPI"]})
-
-    # 2) 미국: Wikipedia S&P 500 + 다우존스(DOW) + 나스닥 100 및 핵심 AI주 병합
     us_map = {}
     headers = {"User-Agent": "Mozilla/5.0"}
-
-    # S&P 500 전종목
     try:
         r_sp = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", headers=headers, timeout=5)
-        tables_sp = pd.read_html(r_sp.text)
-        df_sp = tables_sp[0]
+        df_sp = pd.read_html(r_sp.text)[0]
         for _, row in df_sp.iterrows():
             sym = str(row["Symbol"]).strip().replace(".", "-")
             eng = str(row["Security"]).strip()
@@ -217,7 +202,6 @@ def get_global_common_directory():
     except Exception:
         pass
 
-    # 다우존스(DOW 30) 전종목
     try:
         r_dow = requests.get("https://en.wikipedia.org/wiki/Dow_Jones_Industrial_Average", headers=headers, timeout=5)
         for tbl in pd.read_html(r_dow.text):
@@ -236,7 +220,6 @@ def get_global_common_directory():
     except Exception:
         pass
 
-    # 나스닥 100 전종목
     try:
         r_ndq = requests.get("https://en.wikipedia.org/wiki/Nasdaq-100", headers=headers, timeout=5)
         for tbl in pd.read_html(r_ndq.text):
@@ -256,7 +239,6 @@ def get_global_common_directory():
     except Exception:
         pass
 
-    # 핵심 미국 AI/반도체/성장주 보장 (CRWV, NBIS, PLTR, RKLB, BE, IONQ, AMD 등)
     extra_us_core = [
         ("AMD", "Advanced Micro Devices", "Semiconductors", ["NASDAQ", "SP500"]),
         ("NVDA", "NVIDIA", "Semiconductors", ["NASDAQ", "SP500", "DOW"]),
@@ -270,8 +252,6 @@ def get_global_common_directory():
         ("IONQ", "IonQ", "Quantum", ["NYSE"]),
         ("HOOD", "Robinhood Markets", "Fintech", ["NASDAQ"]),
         ("COIN", "Coinbase Global", "Fintech", ["NASDAQ"]),
-        ("OKLO", "Oklo Inc", "Nuclear Power", ["NYSE"]),
-        ("TEM", "Tempus AI", "Healthcare AI", ["NASDAQ"]),
     ]
     for sym, eng, sec, idxs in extra_us_core:
         ko = US_KO_NAMES.get(sym)
@@ -405,7 +385,6 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     growth_base = max(eps_q, eps_y, rev_g)
     pegy = round(per / max(growth_base + div_y, 1.0), 2) if per > 0 else 99.0
 
-    # 5대 투자대가 판정
     o_pass = (eps_q >= 25) and ((rev_g >= 15) or (eps_y >= 20)) and (roe >= 17) and (rs_rating >= 80) and (ocf_ttm > 0)
     o_warn = (not o_pass) and (eps_q >= 15) and (roe >= 14) and (rs_rating >= 70)
     st_oneil = "PASS" if o_pass else ("WARN" if o_warn else "FAIL")
@@ -490,7 +469,7 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     return rec, bars
 
 # =========================================================
-# 6. 초기 핵심 유니버스 고속 로드 (약 80개 대표 보통주)
+# 6. 초기 핵심 유니버스 로드 (지니언스 · 안랩 포함)
 # =========================================================
 INITIAL_KR = [
     ("012330.KS", "012330", "현대모비스", ["KOSPI"], "자동차부품"),
@@ -517,6 +496,7 @@ INITIAL_KR = [
     ("108490.KQ", "108490", "로보티즈", ["KOSDAQ"], "로봇"),
     ("307950.KS", "307950", "현대오토에버", ["KOSPI"], "AI·SW"),
     ("263860.KQ", "263860", "지니언스", ["KOSDAQ"], "사이버보안"),
+    ("053800.KQ", "053800", "안랩", ["KOSDAQ"], "사이버보안"),
     ("012750.KS", "012750", "에스원", ["KOSPI"], "보안서비스"),
     ("030520.KQ", "030520", "한글과컴퓨터", ["KOSDAQ"], "AI·SW"),
     ("207940.KS", "207940", "삼성바이오로직스", ["KOSPI"], "바이오"),
@@ -612,7 +592,7 @@ kr_dir, us_dir = get_global_common_directory()
 stocks_by_mkt, bars_by_ticker, updated_at, bench_ret = build_initial_universe()
 
 # =========================================================
-# 7. 자동완성 선택 또는 직접 검색 시 실시간 온디맨드 분석 (?lookup=...)
+# 7. 자동완성 선택 또는 직접 검색 시 실시간 온디맨드 분석
 # =========================================================
 if "extra_stocks" not in st.session_state:
     st.session_state.extra_stocks = []
@@ -628,12 +608,10 @@ if lookup_q:
     q_up = q_clean.upper()
     all_existing = stocks_by_mkt["KR"] + stocks_by_mkt["US"] + st.session_state.extra_stocks
 
-    # 1) 기존 로드 종목 확인
     found_existing = [s for s in all_existing if s["ticker"].upper() == q_up or s["name"].upper() == q_up]
     if found_existing:
         auto_select_id = found_existing[0]["id"]
     else:
-        # 2) 디렉토리에서 일치 항목 탐색 (코스피·코스닥·다우·나스닥·S&P 500 전종목)
         dir_hit = None
         for d_item in (kr_dir + us_dir):
             if d_item["ticker"].upper() == q_up or q_up in d_item["name"].upper():
@@ -647,7 +625,6 @@ if lookup_q:
             target_name = dir_hit["name"] if dir_hit else q_clean
             target_idxs = dir_hit["indices"] if dir_hit else ["KOSPI"]
 
-            # 디렉토리에 없는 코스피·코스닥 종목도 네이버 자동완성 API로 2차 조회
             if not re.match(r"^\d{6}$", target_code):
                 try:
                     ac_url = f"https://ac.stock.naver.com/ac?q={requests.utils.quote(q_clean)}&target=stock"
@@ -726,18 +703,19 @@ payload_json = json.dumps({
     },
     "DIR": kr_dir + us_dir,
     "BARS": all_bars,
-    "AUTO_SELECT_ID": auto_select_id
+    "AUTO_SELECT_ID": auto_select_id,
+    "GEMINI_KEY": gemini_api_key
 }, ensure_ascii=False)
 
 # =========================================================
-# 8. FitValue Investing 원래 헤더 통합형 프론트엔드
+# 8. FitValue Investing + 우측 슬라이드 Gemini AI 애널리스트 패널
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FitValue Investing — 5대 투자 대가 보통주 AI 검증</title>
+  <title>FitValue Investing — 5대 투자 대가 AI 검증 & Gemini 애널리스트</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
@@ -783,16 +761,17 @@ full_html = f"""<!DOCTYPE html>
           </div>
         </button>
         <div class="flex items-center gap-2 shrink-0">
+          <button id="toggle-ai-btn" type="button" data-action="toggle-ai-drawer" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-indigo-500/25 to-purple-500/25 hover:from-indigo-500/35 hover:to-purple-500/35 border border-indigo-400/50 text-indigo-200 transition-all shadow">✨ Gemini AI 질문</button>
           <button id="open-backtest-btn" type="button" data-action="open-portfolio-backtest" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 transition-colors">📊 백테스트</button>
           <button id="toggle-guide-btn" type="button" class="hidden sm:inline-flex px-3 py-2 rounded-xl text-xs font-semibold bg-[#131A2A] hover:bg-slate-800 border border-[#1E293B] text-slate-300 transition-colors">⚙ 5대 기준</button>
-          <button id="reload-btn" type="button" class="p-2 rounded-xl bg-[#131A2A] hover:bg-slate-800 border border-[#1E293B] text-slate-300 hover:text-emerald-300 transition-colors" title="홈으로 / 새로고침">↻</button>
+          <button id="reload-btn" type="button" class="p-2 rounded-xl bg-[#131A2A] hover:bg-slate-800 border border-[#1E293B] text-slate-300 hover:text-emerald-300 transition-colors" title="홈으로">↻</button>
         </div>
       </div>
-      <!-- 원래 위치의 통합 검색창 + 실시간 자동완성 드롭다운 -->
+      <!-- 통합 검색창 + 실시간 자동완성 드롭다운 -->
       <div id="search-wrapper" class="relative">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
-            <input id="global-search-input" type="text" autocomplete="off" placeholder="전종목 자동완성 검색 (현대모비스, 삼성전자, 알테오젠, AMD, 엔비디아, NVDA, 코어위브, 애플...)" class="w-full px-4 py-2.5 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
+            <input id="global-search-input" type="text" autocomplete="off" placeholder="전종목 자동완성 검색 (지니언스, 안랩, 현대모비스, 삼성전자, AMD, 엔비디아, NVDA...)" class="w-full px-4 py-2.5 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
           </div>
           <button id="search-submit-btn" type="button" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-[#0B0F19] transition-colors shrink-0">정밀진단</button>
         </div>
@@ -800,12 +779,20 @@ full_html = f"""<!DOCTYPE html>
       </div>
     </div>
   </header>
+
   <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5"></main>
+
+  <!-- 백테스트 모달 -->
   <div id="backtest-modal-root" style="display:none;" class="hidden fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"></div>
+
+  <!-- 우측 슬라이드 Gemini AI 애널리스트 사이드바 -->
+  <div id="ai-drawer-root" style="display:none;" class="fixed inset-y-0 right-0 z-[110] w-full sm:w-[440px] bg-[#0F1624] border-l border-indigo-500/40 shadow-2xl flex flex-col"></div>
+
   <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-6 mt-4 border-t border-[#1E293B]/70 text-[11px] text-slate-500 flex flex-col sm:flex-row justify-between gap-2">
-    <span>FitValue Investing · 코스피 · 코스닥 · 다우 · 나스닥 · S&amp;P 500 상장 보통주 AI 검증 엔진</span>
+    <span>FitValue Investing · 코스피 · 코스닥 · 다우 · 나스닥 · S&amp;P 500 상장 보통주 AI 검증 &amp; Gemini 애널리스트</span>
     <span>ETF · ETN · 우선주 · 스팩 · 리츠는 자동 제외되며 순수 보통주만 검색 및 분석됩니다.</span>
   </footer>
+
   <script>
     (function () {{
       var MASTER_KEYS = ["oneil", "lynch", "minervini", "livermore", "fisher"];
@@ -826,6 +813,18 @@ full_html = f"""<!DOCTYPE html>
         loading: false,
         stocksByMarket: {{ KR: [], US: [] }},
         metaByMarket: {{ KR: null, US: null }},
+        ai: {{
+          open: false,
+          apiKey: window.__MS_DATA__.GEMINI_KEY || localStorage.getItem("fv_gemini_key") || "",
+          input: "",
+          loading: false,
+          messages: [
+            {{
+              role: "assistant",
+              text: "안녕하세요! FitValue Investing 전담 Gemini AI 애널리스트입니다.\\n현재 화면에 분석된 종목들의 5대 대가(오닐·린치·미너비니·리버모어·켄 피셔) 재무·차트 데이터를 모두 읽고 있습니다.\\n\\n예시 질문:\\n• 지금 지니언스는 선정됐는데 안랩은 왜 탈락했어?\\n• 지니언스를 어느 대가가 가장 좋아하고 매매 전략은 어때?\\n• 현재 3관왕 이상 종목 중 가장 저평가된 종목 추천해줘"
+            }}
+          ]
+        }},
         backtest: {{
           open: false,
           mode: "PORTFOLIO",
@@ -859,6 +858,144 @@ full_html = f"""<!DOCTYPE html>
         return (showPlus && v > 0 ? "+" : "") + v.toFixed(1) + "%";
       }}
 
+      // =========================================================
+      // Gemini AI 실시간 컨텍스트 요약 및 API 호출
+      // =========================================================
+      function buildLiveContextSummary() {{
+        var all = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
+        var lines = [];
+        lines.push("[시스템 기준] 1.윌리엄 오닐(EPS≥25%, 매출≥15% 또는 EPS≥20%, ROE≥17%, RS≥80, OCF>0) | 2.피터 린치(PER>0, PEGY≤1.0, 부채비율≤80%, OCF>0) | 3.마크 미너비니(트렌드8원칙≥7, 50>150>200 정배열, 200일선 상승) | 4.제시 리버모어(피벗괴리 -2~+10%, 거래량≥1.5x, 50일선↑) | 5.켄 피셔(PSR≤1.5배, 200일선괴리≥-10%, 부채비율≤80%, OCF>0)");
+        if (state.selectedStock) {{
+          var s = state.selectedStock;
+          lines.push("[현재 사용자가 정밀진단 중인 종목] " + s.name + "(" + s.ticker + ", " + s.market + "): 현재가=" + s.price + ", 등락=" + s.changePct + "%, 관왕=" + s.passCount + "/5, 상태=" + JSON.stringify(s.statuses) + ", PER=" + s.per + ", PBR=" + s.pbr + ", PSR=" + s.psr + ", PEGY=" + s.pegy + ", ROE=" + s.roe + "%, 부채비율=" + s.debtRatio + "%, 분기EPS성장=" + s.epsGrowthQ + "%, 연간EPS성장=" + s.epsGrowthY + "%, 매출성장=" + s.revGrowth + "%, RS=" + s.rsRating + ", 피벗괴리=" + s.pivotGapPct + "%, 거래량배수=" + s.volRatio + "x, 50일선=" + s.ma50 + ", 150일선=" + s.ma150 + ", 200일선=" + s.ma200);
+        }}
+        lines.push("[전체 스캔 종목 데이터 요약]");
+        for (var i = 0; i < all.length; i++) {{
+          var x = all[i];
+          lines.push("- " + x.name + "(" + x.ticker + "," + x.market + "): " + x.passCount + "/5관왕 " + JSON.stringify(x.statuses) + " | 현재가:" + x.price + " | RS:" + Math.round(x.rsRating) + " | PER:" + x.per + " | PEGY:" + x.pegy + " | PSR:" + x.psr + " | ROE:" + x.roe + "% | 부채:" + x.debtRatio + "% | EPS성장:" + x.epsGrowthQ + "% | 매출성장:" + x.revGrowth + "% | 피벗괴리:" + x.pivotGapPct + "% | 거래량:" + x.volRatio + "x");
+        }}
+        return lines.join("\\n");
+      }}
+
+      async function askGeminiAI(questionText) {{
+        var q = String(questionText || "").trim();
+        if (!q || state.ai.loading) return;
+        var key = String(state.ai.apiKey || "").trim();
+        if (!key) {{
+          state.ai.messages.push({{ role: "user", text: q }});
+          state.ai.messages.push({{ role: "assistant", text: "⚠ Gemini API 키가 설정되지 않았습니다. 위 입력칸에 Google AI Studio API 키를 입력하거나 Streamlit Secrets에 GEMINI_API_KEY를 등록해 주세요." }});
+          state.ai.input = "";
+          renderAiDrawer();
+          return;
+        }}
+
+        state.ai.messages.push({{ role: "user", text: q }});
+        state.ai.input = "";
+        state.ai.loading = true;
+        renderAiDrawer();
+
+        var sysPrompt = "당신은 FitValue Investing 플랫폼의 수석 퀀트·가치투자 애널리스트입니다. 아래 제공된 실시간 스크리닝 데이터를 근거로, 각 투자대가(윌리엄 오닐, 피터 린치, 마크 미너비니, 제시 리버모어, 켄 피셔)의 기준에 비추어 왜 특정 종목이 통과(PASS) 또는 탈락(FAIL)/주의(WARN)했는지 구체적인 수치를 인용해 명확하고 알기 쉽게 설명하세요. 한국어로 답변하며 핵심 포인트는 불릿으로 정리하세요.\\n\\n" + buildLiveContextSummary();
+
+        try {{
+          var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(key);
+          var res = await _origFetch(endpoint, {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify({{
+              systemInstruction: {{ parts: [{{ text: sysPrompt }}] }},
+              contents: [{{ role: "user", parts: [{{ text: q }}] }}],
+              generationConfig: {{ temperature: 0.35, maxOutputTokens: 1200 }}
+            }})
+          }});
+          var data = await res.json();
+          if (!res.ok) {{
+            var errMsg = (data && data.error && data.error.message) ? data.error.message : ("HTTP " + res.status);
+            state.ai.messages.push({{ role: "assistant", text: "⚠ API 호출 오류: " + errMsg }});
+          }} else {{
+            var reply = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0].text) || "응답을 생성하지 못했습니다.";
+            state.ai.messages.push({{ role: "assistant", text: reply }});
+          }}
+        }} catch (err) {{
+          state.ai.messages.push({{ role: "assistant", text: "⚠ 네트워크 오류: " + String(err.message || err) }});
+        }} finally {{
+          state.ai.loading = false;
+          renderAiDrawer();
+        }}
+      }}
+
+      function formatAiMarkdown(txt) {{
+        return esc(txt)
+          .replace(/\\*\\*(.+?)\\*\\*/g, "<strong class=\\"text-white font-extrabold\\">$1</strong>")
+          .replace(/\\n/g, "<br>");
+      }}
+
+      function renderAiDrawer() {{
+        var root = document.getElementById("ai-drawer-root");
+        if (!root) return;
+        if (!state.ai.open) {{
+          root.style.display = "none";
+          root.innerHTML = "";
+          return;
+        }}
+        root.style.display = "flex";
+        var html = [];
+        html.push("<div class=\\"px-4 py-3.5 border-b border-[#1E293B] bg-[#131A2A] flex items-center justify-between\\">");
+        html.push("  <div><div class=\\"text-sm font-extrabold text-white flex items-center gap-1.5\\">✨ Gemini AI 투자대가 애널리스트</div><div class=\\"text-[11px] text-indigo-300\\">" + (state.selectedStock ? ("현재 선택: " + esc(state.selectedStock.name) + " (" + esc(state.selectedStock.ticker) + ")") : "전체 스캔 종목 실시간 분석 연동 중") + "</div></div>");
+        html.push("  <button type=\\"button\\" data-action=\\"close-ai-drawer\\" class=\\"px-2.5 py-1 rounded-lg text-xs font-bold bg-[#0B0F19] border border-[#1E293B] text-slate-300 hover:text-white\\">✕ 닫기</button>");
+        html.push("</div>");
+
+        if (!state.ai.apiKey) {{
+          html.push("<div class=\\"px-4 py-2.5 bg-amber-950/40 border-b border-amber-500/30 flex items-center gap-2\\">");
+          html.push("  <input type=\\"password\\" data-action=\\"ai-key-input\\" placeholder=\\"Gemini API Key 입력 후 저장\\" class=\\"flex-1 px-2.5 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] text-xs text-white outline-none\\" />");
+          html.push("  <button type=\\"button\\" data-action=\\"save-ai-key\\" class=\\"px-3 py-1.5 rounded-lg bg-amber-500 text-[#0B0F19] text-xs font-extrabold\\">저장</button>");
+          html.push("</div>");
+        }}
+
+        // 원클릭 추천 질문 칩
+        html.push("<div class=\\"px-4 py-2.5 border-b border-[#1E293B] bg-[#0B0F19]/60 flex flex-wrap gap-1.5\\">");
+        var quickPrompts = [
+          "지니언스는 선정됐는데 안랩은 왜 탈락했어?",
+          "지니언스를 가장 좋아하는 대가와 전략은?",
+          "현재 3관왕 이상 주도주 핵심 비교해줘"
+        ];
+        if (state.selectedStock) {{
+          quickPrompts[0] = state.selectedStock.name + "의 5대 대가 통과·탈락 사유 상세 분석해줘";
+          quickPrompts[1] = state.selectedStock.name + "에 가장 잘 맞는 대가 매매법은?";
+        }}
+        for (var qp = 0; qp < quickPrompts.length; qp++) {{
+          html.push("  <button type=\\"button\\" data-action=\\"ai-quick-ask\\" data-q=\\"" + esc(quickPrompts[qp]) + "\\" class=\\"px-2.5 py-1 rounded-lg text-[11px] bg-[#131A2A] hover:bg-indigo-950/60 border border-[#1E293B] hover:border-indigo-400/50 text-slate-300 text-left\\">💬 " + esc(quickPrompts[qp]) + "</button>");
+        }}
+        html.push("</div>");
+
+        // 대화 메시지 영역
+        html.push("<div id=\\"ai-chat-scroll\\" class=\\"flex-1 p-4 overflow-y-auto space-y-3 text-xs leading-relaxed\\">");
+        for (var m = 0; m < state.ai.messages.length; m++) {{
+          var msg = state.ai.messages[m];
+          if (msg.role === "user") {{
+            html.push("  <div class=\\"flex justify-end\\"><div class=\\"max-w-[85%] bg-indigo-600 text-white px-3.5 py-2.5 rounded-2xl rounded-tr-sm font-medium\\">" + esc(msg.text) + "</div></div>");
+          }} else {{
+            html.push("  <div class=\\"flex justify-start\\"><div class=\\"max-w-[92%] bg-[#131A2A] border border-[#1E293B] text-slate-200 px-3.5 py-2.5 rounded-2xl rounded-tl-sm\\">" + formatAiMarkdown(msg.text) + "</div></div>");
+          }}
+        }}
+        if (state.ai.loading) {{
+          html.push("  <div class=\\"flex justify-start\\"><div class=\\"bg-[#131A2A] border border-indigo-500/40 text-indigo-300 px-3.5 py-2.5 rounded-2xl font-bold\\">⏳ Gemini가 재무·차트·대가 기준을 비교 분석 중입니다...</div></div>");
+        }}
+        html.push("</div>");
+
+        // 하단 질문 입력바
+        html.push("<div class=\\"p-3 border-t border-[#1E293B] bg-[#131A2A] flex items-center gap-2\\">");
+        html.push("  <input id=\\"ai-chat-input\\" type=\\"text\\" value=\\"" + esc(state.ai.input) + "\\" placeholder=\\"종목 선정 이유나 대가별 적합도를 물어보세요...\\" class=\\"flex-1 px-3.5 py-2 rounded-xl bg-[#0B0F19] border border-[#1E293B] focus:border-indigo-400 text-xs text-white outline-none\\" />");
+        html.push("  <button type=\\"button\\" data-action=\\"ai-send-btn\\" class=\\"px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-extrabold shrink-0\\">질문</button>");
+        html.push("</div>");
+
+        root.innerHTML = html.join("\\n");
+        var sc = document.getElementById("ai-chat-scroll");
+        if (sc) sc.scrollTop = sc.scrollHeight;
+      }}
+
+      // =========================================================
+      // 5대 대가 아바타 & 검증 로직
+      // =========================================================
       function getMasterAvatarSvg(id, sizeCls) {{
         var cls = sizeCls || "w-11 h-11";
         if (id === "oneil") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-emerald-500/60 bg-emerald-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#064E3B\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#10B981\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F1C27D\\"/><path d=\\"M20 24c1-9 7-13 12-13 7 0 11 5 12 12-4-3-8-4-12-4s-8 1-12 5z\\" fill=\\"#CBD5E1\\"/><rect x=\\"23\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><rect x=\\"34\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><line x1=\\"30\\" y1=\\"26\\" x2=\\"34\\" y2=\\"26\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/></svg>";
@@ -1088,11 +1225,12 @@ full_html = f"""<!DOCTYPE html>
         html.push("      <h2 class=\\"text-xl sm:text-2xl font-extrabold text-white\\">" + esc(stock.name) + "</h2>");
         html.push("      <p class=\\"text-xs text-slate-400\\">" + esc(stock.indices.join(" · ")) + " · " + esc(stock.sector || "보통주") + " · 기준 " + esc(stock.fetchedAt || "") + "</p>");
         html.push("    </div>");
-        html.push("    <div class=\\"flex items-center gap-4\\">");
-        html.push("      <div class=\\"text-right tabular-nums\\">");
+        html.push("    <div class=\\"flex items-center gap-3\\">");
+        html.push("      <div class=\\"text-right tabular-nums mr-1\\">");
         html.push("        <div class=\\"text-2xl font-extrabold text-white\\">" + fmtPrice(stock.price, stock.market) + "</div>");
         html.push("        <div class=\\"text-xs font-bold " + (isNum(stock.changePct) && stock.changePct >= 0 ? "text-emerald-400" : "text-rose-400") + "\\">" + fmtPct(stock.changePct, true) + "</div>");
         html.push("      </div>");
+        html.push("      <button type=\\"button\\" data-action=\\"ask-ai-about-stock\\" class=\\"px-3.5 py-2.5 rounded-xl text-xs font-extrabold bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/50 text-indigo-200\\">✨ AI 분석 질문</button>");
         html.push("      <button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(stock.ticker) + "\\" data-name=\\"" + esc(stock.name) + "\\" data-market=\\"" + esc(stock.market) + "\\" class=\\"px-3.5 py-2.5 rounded-xl text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300\\">📊 일봉 백테스트</button>");
         html.push("    </div>");
         html.push("  </div>");
@@ -1327,9 +1465,7 @@ full_html = f"""<!DOCTYPE html>
         renderMain();
       }}
 
-      // =========================================================
-      // 실시간 자동완성 드롭다운 (코스피·코스닥·다우·나스닥·S&P 500 전종목)
-      // =========================================================
+      // 실시간 자동완성 드롭다운
       function renderSearchDropdown(q) {{
         var dd = document.getElementById("search-dropdown");
         if (!dd) return;
@@ -1342,17 +1478,13 @@ full_html = f"""<!DOCTYPE html>
         var loadedMap = {{}};
         for (var i = 0; i < loadedAll.length; i++) loadedMap[loadedAll[i].ticker.toUpperCase()] = loadedAll[i];
 
-        // 디렉토리 매칭 (정확 일치 우선, 부분 일치 차순)
         var exactHits = [], partialHits = [];
         for (var d = 0; d < dirList.length; d++) {{
           var item = dirList[d];
           var tkUp = item.ticker.toUpperCase();
           var nmUp = item.name.toUpperCase();
-          if (tkUp === query || nmUp === query) {{
-            exactHits.push(item);
-          }} else if (tkUp.indexOf(query) !== -1 || nmUp.indexOf(query) !== -1) {{
-            partialHits.push(item);
-          }}
+          if (tkUp === query || nmUp === query) exactHits.push(item);
+          else if (tkUp.indexOf(query) !== -1 || nmUp.indexOf(query) !== -1) partialHits.push(item);
         }}
         var merged = exactHits.concat(partialHits).slice(0, 12);
 
@@ -1365,9 +1497,7 @@ full_html = f"""<!DOCTYPE html>
           return "<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(it.ticker) + "\\" data-market=\\"" + esc(it.market) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs hover:bg-slate-800 flex items-center justify-between border-b border-[#1E293B]\\"><span><strong class=\\"text-white\\">" + esc(it.name) + "</strong> <span class=\\"text-slate-400 ml-1.5\\">" + esc(it.ticker) + " · " + esc(idxBadge) + "</span></span>" + statusTag + "</button>";
         }});
 
-        // 디렉토리 외 직접 티커/종목명 실시간 조회 옵션
         rows.push("<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(rawQ) + "\\" data-market=\\"\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-950/30 hover:bg-emerald-900/40 text-emerald-300 font-bold flex items-center justify-between\\"><span>🔍 '" + esc(rawQ) + "' 전종목 실시간 조회 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
-
         dd.innerHTML = rows.join("");
         dd.classList.remove("hidden");
       }}
@@ -1388,7 +1518,6 @@ full_html = f"""<!DOCTYPE html>
           return;
         }}
 
-        // 미로드 종목은 Python 백엔드로 즉시 요청해 4년 일봉 + 실시간 재무 + 5대 대가 판정 수행
         var mainRoot = document.getElementById("main-root");
         if (mainRoot) {{
           mainRoot.innerHTML = "<div class=\\"p-12 text-center bg-[#131A2A] border border-emerald-500/40 rounded-2xl text-sm text-emerald-300 font-bold\\">⏳ '" + esc(q) + "' 실시간 시세·재무 데이터 수집 및 5대 투자대가 검증 중...</div>";
@@ -1408,20 +1537,18 @@ full_html = f"""<!DOCTYPE html>
         var inp = document.getElementById("global-search-input");
         var q = inp ? inp.value.trim() : "";
         if (!q) return;
-        // 자동완성 1순위 항목이 있으면 그 티커로 우선 조회
         var dirList = window.__MS_DATA__.DIR || [];
         var up = q.toUpperCase();
         var exact = dirList.find(function (x) {{ return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up; }});
         var partial = dirList.find(function (x) {{ return x.name.toUpperCase().indexOf(up) !== -1 || x.ticker.toUpperCase().indexOf(up) !== -1; }});
         var target = exact || partial;
-        if (target) {{
-          openStockByTickerOrQuery(target.ticker, target.market);
-        }} else {{
-          openStockByTickerOrQuery(q, "");
-        }}
+        if (target) openStockByTickerOrQuery(target.ticker, target.market);
+        else openStockByTickerOrQuery(q, "");
       }}
 
+      // =========================================================
       // 5대 투자대가 백테스터 엔진
+      // =========================================================
       var MASTER_BT_SPECS = [
         {{ id: "oneil", name: "윌리엄 오닐", tag: "CAN SLIM · 역피라미드", buyRule: "매수: 12.5% 진입 → +2.5%시 +7.5% → +5%시 +5% (최대 25%)", sellRule: "청산: -8% 손절 · +25% 익절 (3주내 +20%시 8주 보유 후 50일선)", ring: "border-emerald-500/80 ring-2 ring-emerald-400/60 bg-emerald-950/20", badgeCls: "text-emerald-300" }},
         {{ id: "lynch", name: "피터 린치", tag: "GARP · 확신 분할", buyRule: "매수: 15% 진입 → 200일선 위 -5% 눌림/또는 +8%시 +10% (최대 25%)", sellRule: "청산: 기계적 % 손절 없음 · 200일 장기 추세선 이탈까지 보유", ring: "border-amber-500/80 ring-2 ring-amber-400/60 bg-amber-950/20", badgeCls: "text-amber-300" }},
@@ -1769,7 +1896,7 @@ full_html = f"""<!DOCTYPE html>
         if (bt.mode === "PORTFOLIO") {{
           html.push("        <button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg text-xs font-extrabold bg-amber-500 hover:bg-amber-400 text-[#0B0F19]\\">▶ 3년 실측 실행</button>");
         }} else {{
-          html.push("        <div class=\\"flex items-center gap-2 text-xs\\"><input type=\\"text\\" data-action=\\"bt-ticker-input\\" value=\\"" + esc(bt.ticker) + "\\" placeholder=\\"티커 입력 (예: 012330, AMD, NVDA)\\" class=\\"px-3 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] text-white w-52 outline-none\\" /><button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg font-extrabold bg-amber-500 hover:bg-amber-400 text-[#0B0F19]\\">▶ 3년 실측 실행</button></div>");
+          html.push("        <div class=\\"flex items-center gap-2 text-xs\\"><input type=\\"text\\" data-action=\\"bt-ticker-input\\" value=\\"" + esc(bt.ticker) + "\\" placeholder=\\"티커 입력 (예: 263860, AMD, NVDA)\\" class=\\"px-3 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] text-white w-52 outline-none\\" /><button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg font-extrabold bg-amber-500 hover:bg-amber-400 text-[#0B0F19]\\">▶ 3년 실측 실행</button></div>");
         }}
         html.push("      </div>");
         if (bt.mode === "PORTFOLIO") {{
@@ -1840,17 +1967,50 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       document.addEventListener("click", function (e) {{
-        // 검색창 바깥 클릭 시 드롭다운 닫기
         var sw = document.getElementById("search-wrapper");
         var dd = document.getElementById("search-dropdown");
-        if (sw && dd && !sw.contains(e.target)) {{
-          dd.classList.add("hidden");
-        }}
+        if (sw && dd && !sw.contains(e.target)) dd.classList.add("hidden");
 
         if (e.target && e.target.id === "backtest-modal-root") {{ state.backtest.open = false; renderBacktestModal(); return; }}
         var el = e.target.closest("[data-action]");
         if (el) {{
           var act = el.getAttribute("data-action");
+          if (act === "toggle-ai-drawer") {{
+            state.ai.open = !state.ai.open;
+            renderAiDrawer();
+            return;
+          }}
+          if (act === "close-ai-drawer") {{
+            state.ai.open = false;
+            renderAiDrawer();
+            return;
+          }}
+          if (act === "save-ai-key") {{
+            var kInp = document.querySelector("[data-action='ai-key-input']");
+            if (kInp && kInp.value.trim()) {{
+              state.ai.apiKey = kInp.value.trim();
+              try {{ localStorage.setItem("fv_gemini_key", state.ai.apiKey); }} catch (err) {{}}
+              renderAiDrawer();
+            }}
+            return;
+          }}
+          if (act === "ai-quick-ask") {{
+            askGeminiAI(el.getAttribute("data-q") || "");
+            return;
+          }}
+          if (act === "ai-send-btn") {{
+            var cInp = document.getElementById("ai-chat-input");
+            if (cInp) askGeminiAI(cInp.value);
+            return;
+          }}
+          if (act === "ask-ai-about-stock") {{
+            state.ai.open = true;
+            renderAiDrawer();
+            if (state.selectedStock) {{
+              askGeminiAI(state.selectedStock.name + "(" + state.selectedStock.ticker + ")의 5대 투자대가 통과·탈락 사유와 가장 잘 맞는 매매 전략을 분석해줘.");
+            }}
+            return;
+          }}
           if (act === "pick-dir-item") {{
             openStockByTickerOrQuery(el.getAttribute("data-ticker"), el.getAttribute("data-market"));
             return;
@@ -1888,16 +2048,24 @@ full_html = f"""<!DOCTYPE html>
             var sid = el.getAttribute("data-id");
             var all = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
             var found = all.find(function (x) {{ return x.id === sid; }});
-            if (found) {{ state.selectedStock = found; renderMain(); }}
+            if (found) {{ state.selectedStock = found; renderMain(); if (state.ai.open) renderAiDrawer(); }}
             return;
           }}
-          if (act === "back-to-list") {{ state.selectedStock = null; renderMain(); return; }}
+          if (act === "back-to-list") {{ state.selectedStock = null; renderMain(); if (state.ai.open) renderAiDrawer(); return; }}
           if (act === "close-guide") {{ state.showGuide = false; renderMain(); return; }}
         }}
       }});
 
       document.addEventListener("input", function (e) {{
         if (e.target && e.target.getAttribute("data-action") === "bt-ticker-input") state.backtest.ticker = String(e.target.value || "").trim().toUpperCase();
+        if (e.target && e.target.id === "ai-chat-input") state.ai.input = e.target.value;
+      }});
+
+      document.addEventListener("keydown", function (e) {{
+        if (e.target && e.target.id === "ai-chat-input" && e.key === "Enter") {{
+          e.preventDefault();
+          askGeminiAI(e.target.value);
+        }}
       }});
 
       document.getElementById("brand-home-btn").addEventListener("click", function () {{ state.selectedStock = null; renderMain(); }});

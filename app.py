@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -6,7 +7,6 @@ from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 import requests
-from bs4 import BeautifulSoup
 import yfinance as yf
 import streamlit as st
 import streamlit.components.v1 as components
@@ -27,7 +27,6 @@ try:
 except Exception:
     gemini_api_key = os.environ.get("GEMINI_API_KEY", "")
 
-# iframe 높이를 브라우저 화면 높이(100vh)에 고정하여 스크롤 없이 첫 화면에 AI 입력창이 보이도록 설정
 st.markdown("""
 <style>
     header[data-testid="stHeader"] { display: none !important; }
@@ -146,143 +145,317 @@ VERIFIED_FUND_MAP = {
     "TSLA": (65.0, 12.4, 8.90, 18.4, 24.0, 22.0, 18.0, 14.5, 0.0, 14500),
 }
 
+# =========================================================
+# 4. 내장 코스피·코스닥 핵심 상장 보통주 마스터 (클라우드 차단 시에도 100% 보장)
+# =========================================================
+BUILTIN_KR_MASTER = [
+    # 코스피 대표
+    ("005930", "삼성전자", "KOSPI"), ("000660", "SK하이닉스", "KOSPI"), ("373220", "LG에너지솔루션", "KOSPI"),
+    ("207940", "삼성바이오로직스", "KOSPI"), ("005380", "현대차", "KOSPI"), ("000270", "기아", "KOSPI"),
+    ("068270", "셀트리온", "KOSPI"), ("105560", "KB금융", "KOSPI"), ("055550", "신한지주", "KOSPI"),
+    ("086790", "하나금융지주", "KOSPI"), ("316140", "우리금융지주", "KOSPI"), ("138040", "메리츠금융지주", "KOSPI"),
+    ("175330", "JB금융지주", "KOSPI"), ("139130", "DGB금융지주", "KOSPI"), ("024110", "기업은행", "KOSPI"),
+    ("005490", "POSCO홀딩스", "KOSPI"), ("003670", "포스코퓨처엠", "KOSPI"), ("051910", "LG화학", "KOSPI"),
+    ("006400", "삼성SDI", "KOSPI"), ("035420", "NAVER", "KOSPI"), ("035720", "카카오", "KOSPI"),
+    ("323410", "카카오뱅크", "KOSPI"), ("377300", "카카오페이", "KOSPI"), ("012330", "현대모비스", "KOSPI"),
+    ("005850", "에스엘", "KOSPI"), ("086280", "현대글로비스", "KOSPI"), ("011210", "현대위아", "KOSPI"),
+    ("018880", "한온시스템", "KOSPI"), ("161390", "한국타이어앤테크놀로지", "KOSPI"), ("000240", "한국앤컴퍼니", "KOSPI"),
+    ("028260", "삼성물산", "KOSPI"), ("032830", "삼성생명", "KOSPI"), ("000810", "삼성화재", "KOSPI"),
+    ("009150", "삼성전기", "KOSPI"), ("018260", "삼성에스디에스", "KOSPI"), ("010140", "삼성중공업", "KOSPI"),
+    ("066570", "LG전자", "KOSPI"), ("034220", "LG디스플레이", "KOSPI"), ("011070", "LG이노텍", "KOSPI"),
+    ("051900", "LG생활건강", "KOSPI"), ("003550", "LG", "KOSPI"), ("032640", "LG유플러스", "KOSPI"),
+    ("017670", "SK텔레콤", "KOSPI"), ("030200", "KT", "KOSPI"), ("034730", "SK", "KOSPI"),
+    ("096770", "SK이노베이션", "KOSPI"), ("402340", "SK스퀘어", "KOSPI"), ("326030", "SK바이오팜", "KOSPI"),
+    ("302440", "SK바이오사이언스", "KOSPI"), ("012450", "한화에어로스페이스", "KOSPI"), ("042660", "한화오션", "KOSPI"),
+    ("009830", "한화솔루션", "KOSPI"), ("000880", "한화", "KOSPI"), ("272210", "한화시스템", "KOSPI"),
+    ("079550", "LIG넥스원", "KOSPI"), ("064350", "현대로템", "KOSPI"), ("047810", "한국항공우주", "KOSPI"),
+    ("329180", "HD현대중공업", "KOSPI"), ("009540", "HD한국조선해양", "KOSPI"), ("267260", "HD현대일렉트릭", "KOSPI"),
+    ("267250", "HD현대", "KOSPI"), ("042670", "HD현대인프라코어", "KOSPI"), ("267270", "HD현대건설기계", "KOSPI"),
+    ("298040", "효성중공업", "KOSPI"), ("010120", "LS ELECTRIC", "KOSPI"), ("006260", "LS", "KOSPI"),
+    ("001440", "대한전선", "KOSPI"), ("034020", "두산에너빌리티", "KOSPI"), ("454910", "두산로보틱스", "KOSPI"),
+    ("000150", "두산", "KOSPI"), ("336260", "두산퓨얼셀", "KOSPI"), ("052690", "한전기술", "KOSPI"),
+    ("015760", "한국전력", "KOSPI"), ("036460", "한국가스공사", "KOSPI"), ("042700", "한미반도체", "KOSPI"),
+    ("307950", "현대오토에버", "KOSPI"), ("012750", "에스원", "KOSPI"), ("278470", "에이피알", "KOSPI"),
+    ("090430", "아모레퍼시픽", "KOSPI"), ("002790", "아모레퍼시픽홀딩스", "KOSPI"), ("033780", "KT&G", "KOSPI"),
+    ("003230", "삼양식품", "KOSPI"), ("271560", "오리온", "KOSPI"), ("097950", "CJ제일제당", "KOSPI"),
+    ("001040", "CJ", "KOSPI"), ("079160", "CJ CGV", "KOSPI"), ("000120", "CJ대한통운", "KOSPI"),
+    ("010130", "고려아연", "KOSPI"), ("010950", "S-Oil", "KOSPI"), ("011170", "롯데케미칼", "KOSPI"),
+    ("004990", "롯데지주", "KOSPI"), ("023530", "롯데쇼핑", "KOSPI"), ("139480", "이마트", "KOSPI"),
+    ("004170", "신세계", "KOSPI"), ("028050", "삼성E&A", "KOSPI"), ("000720", "현대건설", "KOSPI"),
+    ("047040", "대우건설", "KOSPI"), ("006360", "GS건설", "KOSPI"), ("078930", "GS", "KOSPI"),
+    ("003490", "대한항공", "KOSPI"), ("020560", "아시아나항공", "KOSPI"), ("011200", "HMM", "KOSPI"),
+    ("028670", "팬오션", "KOSPI"), ("000100", "유한양행", "KOSPI"), ("128940", "한미약품", "KOSPI"),
+    ("006280", "녹십자", "KOSPI"), ("185750", "종근당", "KOSPI"), ("069620", "대웅제약", "KOSPI"),
+    ("259960", "크래프톤", "KOSPI"), ("036570", "엔씨소프트", "KOSPI"), ("251270", "넷마블", "KOSPI"),
+    ("352820", "하이브", "KOSPI"), ("035900", "JYP Ent.", "KOSPI"), ("041510", "에스엠", "KOSPI"),
+    ("122870", "와이지엔터테인먼트", "KOSPI"), ("005940", "NH투자증권", "KOSPI"), ("006800", "미래에셋증권", "KOSPI"),
+    ("071050", "한국금융지주", "KOSPI"), ("016360", "삼성증권", "KOSPI"), ("039490", "키움증권", "KOSPI"),
+    # 코스닥 대표
+    ("196170", "알테오젠", "KOSDAQ"), ("247540", "에코프로비엠", "KOSDAQ"), ("086520", "에코프로", "KOSDAQ"),
+    ("028300", "HLB", "KOSDAQ"), ("058470", "리노공업", "KOSDAQ"), ("403870", "HPSP", "KOSDAQ"),
+    ("277810", "레인보우로보틱스", "KOSDAQ"), ("108490", "로보티즈", "KOSDAQ"), ("036930", "주성엔지니어링", "KOSDAQ"),
+    ("222800", "심텍", "KOSDAQ"), ("039030", "이오테크닉스", "KOSDAQ"), ("240810", "원익IPS", "KOSDAQ"),
+    ("095340", "ISC", "KOSDAQ"), ("084370", "유진테크", "KOSDAQ"), ("319660", "피에스케이", "KOSDAQ"),
+    ("005290", "동진쎄미켐", "KOSDAQ"), ("067310", "하나마이크론", "KOSDAQ"), ("131970", "두산테스나", "KOSDAQ"),
+    ("089030", "테크윙", "KOSDAQ"), ("357780", "솔브레인", "KOSDAQ"), ("348370", "엔켐", "KOSDAQ"),
+    ("214450", "파마리서치", "KOSDAQ"), ("145020", "휴젤", "KOSDAQ"), ("214150", "클래시스", "KOSDAQ"),
+    ("048410", "현대바이오", "KOSDAQ"), ("141080", "리가켐바이오", "KOSDAQ"), ("087010", "펩트론", "KOSDAQ"),
+    ("298380", "에이비엘바이오", "KOSDAQ"), ("000250", "삼천당제약", "KOSDAQ"), ("237690", "에스티팜", "KOSDAQ"),
+    ("263860", "지니언스", "KOSDAQ"), ("053800", "안랩", "KOSDAQ"), ("030520", "한글과컴퓨터", "KOSDAQ"),
+    ("293490", "카카오게임즈", "KOSDAQ"), ("112040", "위메이드", "KOSDAQ"), ("263750", "펄어비스", "KOSDAQ"),
+    ("253450", "스튜디오드래곤", "KOSDAQ"), ("035760", "CJ ENM", "KOSDAQ"), ("068760", "셀트리온제약", "KOSDAQ"),
+    ("091990", "셀트리온헬스케어", "KOSDAQ"), ("066970", "엘앤에프", "KOSDAQ"), ("078600", "대주전자재료", "KOSDAQ"),
+    ("365340", "성일하이텍", "KOSDAQ"), ("064760", "티씨케이", "KOSDAQ"), ("036830", "솔브레인홀딩스", "KOSDAQ"),
+]
+
+# =========================================================
+# 5. 미국(다우·나스닥·S&P 500) 영문 + 한글 통합 마스터
+# =========================================================
 US_KO_NAMES = {
-    "NVDA": "엔비디아", "AMD": "AMD (어드밴스드 마이크로)", "TSM": "TSMC",
+    "NVDA": "엔비디아", "AMD": "에이엠디", "TSM": "티에스엠씨",
     "AVGO": "브로드컴", "MU": "마이크론 테크놀로지", "MRVL": "마벨 테크놀로지",
-    "QCOM": "퀄컴", "INTC": "인텔", "ARM": "ARM 홀딩스", "ASML": "ASML",
-    "AMAT": "어플라이드 머티어리얼즈", "LRCX": "램리서치", "KLAC": "KLA",
+    "QCOM": "퀄컴", "INTC": "인텔", "ARM": "암 홀딩스", "ASML": "에이에스엠엘",
+    "AMAT": "어플라이드 머티어리얼즈", "LRCX": "램리서치", "KLAC": "케이엘에이",
     "SMCI": "슈퍼마이크로컴퓨터", "VRT": "버티브", "CRWV": "코어위브",
     "NBIS": "네비우스 그룹", "ALAB": "아스테라 랩스", "AAPL": "애플",
     "MSFT": "마이크로소프트", "AMZN": "아마존", "META": "메타 플랫폼스",
-    "GOOGL": "알파벳 A", "ORCL": "오라클", "CRM": "세일즈포스",
-    "ADBE": "어도비", "PLTR": "팔란티어", "NOW": "서비스나우",
-    "APP": "앱러빈", "PANW": "팔로알토 네트웍스", "CRWD": "크라우드스트라이크",
-    "NET": "클라우드플레어", "LLY": "일라이릴리", "UNH": "유나이티드헬스",
-    "ISRG": "인튜이티브 서지컬", "JNJ": "존슨앤존슨", "WMT": "월마트",
-    "COST": "코스트코", "NFLX": "넷플릭스", "UBER": "우버",
-    "JPM": "JP모건 체이스", "V": "비자", "MA": "마스터카드",
+    "GOOGL": "알파벳 구글", "GOOG": "알파벳 C", "ORCL": "오라클",
+    "CRM": "세일즈포스", "ADBE": "어도비", "PLTR": "팔란티어",
+    "NOW": "서비스나우", "APP": "앱러빈", "PANW": "팔로알토 네트웍스",
+    "CRWD": "크라우드스트라이크", "NET": "클라우드플레어", "SNOW": "스노우플레이크",
+    "DDOG": "데이터독", "MDB": "몽고디비", "ZS": "지스케일러",
+    "LLY": "일라이릴리", "UNH": "유나이티드헬스", "ISRG": "인튜이티브 서지컬",
+    "JNJ": "존슨앤존슨", "ABBV": "애브비", "MRK": "머크", "PFE": "화이자",
+    "AMGN": "암젠", "GILD": "길리어드 사이언스", "TMO": "써모피셔 사이언티픽",
+    "WMT": "월마트", "COST": "코스트코", "HD": "홈디포", "LOW": "로우스",
+    "MCD": "맥도날드", "SBUX": "스타벅스", "NKE": "나이키", "KO": "코카콜라",
+    "PEP": "펩시코", "PG": "프록터앤갬블", "DIS": "디즈니", "NFLX": "넷플릭스",
+    "UBER": "우버", "ABNB": "에어비앤비", "BKNG": "부킹홀딩스",
+    "JPM": "제이피모건 체이스", "BAC": "뱅크오브아메리카", "WFC": "웰스파고",
+    "GS": "골드만삭스", "MS": "모건스탠리", "BLK": "블랙록",
+    "V": "비자", "MA": "마스터카드", "AXP": "아메리칸익스프레스",
     "PYPL": "페이팔", "HOOD": "로빈후드", "COIN": "코인베이스",
-    "GEV": "GE 버노바", "CEG": "컨스텔레이션 에너지", "RKLB": "로켓랩",
-    "BE": "블룸에너지", "IONQ": "아이온큐", "TSLA": "테슬라"
+    "SOFI": "소파이", "NU": "누홀딩스", "BRK-B": "버크셔 해서웨이",
+    "GEV": "지에이버노바", "GE": "제너럴일렉트릭", "CEG": "컨스텔레이션 에너지",
+    "VST": "비스트라 에너지", "OKLO": "오클로", "SMR": "뉴스케일파워",
+    "RKLB": "로켓랩", "BA": "보잉", "LMT": "록히드마틴", "RTX": "알티엑스 레이시온",
+    "CAT": "캐터필러", "DE": "디어앤컴퍼니", "HON": "하니웰",
+    "BE": "블룸에너지", "IONQ": "아이온큐", "RGTI": "리게티 컴퓨팅",
+    "QBTS": "디웨이브 퀀텀", "TEM": "템퍼스 AI", "SOUN": "사운드하운드 AI",
+    "TSLA": "테슬라", "RIVN": "리비안", "XOM": "엑슨모빌", "CVX": "셰브론",
+    "IBM": "아이비엠", "CSCO": "시스코", "TXN": "텍사스 인스트루먼트"
 }
 
+BUILTIN_US_MASTER = [
+    ("NVDA", "NVIDIA", "Semiconductors", ["NASDAQ", "SP500", "DOW"]),
+    ("AAPL", "Apple", "Big Tech", ["NASDAQ", "SP500", "DOW"]),
+    ("MSFT", "Microsoft", "Big Tech", ["NASDAQ", "SP500", "DOW"]),
+    ("AMZN", "Amazon", "Big Tech", ["NASDAQ", "SP500", "DOW"]),
+    ("GOOGL", "Alphabet Class A", "Big Tech", ["NASDAQ", "SP500"]),
+    ("GOOG", "Alphabet Class C", "Big Tech", ["NASDAQ", "SP500"]),
+    ("META", "Meta Platforms", "Big Tech", ["NASDAQ", "SP500"]),
+    ("TSLA", "Tesla", "EV & AI", ["NASDAQ", "SP500"]),
+    ("AVGO", "Broadcom", "Semiconductors", ["NASDAQ", "SP500"]),
+    ("AMD", "Advanced Micro Devices", "Semiconductors", ["NASDAQ", "SP500"]),
+    ("TSM", "Taiwan Semiconductor", "Semiconductors", ["NYSE"]),
+    ("MU", "Micron Technology", "Semiconductors", ["NASDAQ", "SP500"]),
+    ("QCOM", "Qualcomm", "Semiconductors", ["NASDAQ", "SP500"]),
+    ("INTC", "Intel", "Semiconductors", ["NASDAQ", "SP500"]),
+    ("ARM", "Arm Holdings", "Semiconductors", ["NASDAQ"]),
+    ("ASML", "ASML Holding", "Semiconductors", ["NASDAQ"]),
+    ("AMAT", "Applied Materials", "Semiconductors", ["NASDAQ", "SP500"]),
+    ("LRCX", "Lam Research", "Semiconductors", ["NASDAQ", "SP500"]),
+    ("KLAC", "KLA Corp", "Semiconductors", ["NASDAQ", "SP500"]),
+    ("MRVL", "Marvell Technology", "Semiconductors", ["NASDAQ"]),
+    ("TXN", "Texas Instruments", "Semiconductors", ["NASDAQ", "SP500"]),
+    ("SMCI", "Super Micro Computer", "AI Server", ["NASDAQ", "SP500"]),
+    ("VRT", "Vertiv Holdings", "AI Infrastructure", ["NYSE"]),
+    ("CRWV", "CoreWeave", "AI Cloud", ["NASDAQ"]),
+    ("NBIS", "Nebius Group", "AI Cloud", ["NASDAQ"]),
+    ("ALAB", "Astera Labs", "Semiconductors", ["NASDAQ"]),
+    ("PLTR", "Palantir Technologies", "AI Software", ["NASDAQ", "SP500"]),
+    ("ORCL", "Oracle", "Cloud & AI", ["NYSE", "SP500"]),
+    ("CRM", "Salesforce", "Enterprise SW", ["NYSE", "SP500", "DOW"]),
+    ("ADBE", "Adobe", "Software", ["NASDAQ", "SP500"]),
+    ("NOW", "ServiceNow", "AI Software", ["NYSE", "SP500"]),
+    ("APP", "AppLovin", "AI Software", ["NASDAQ"]),
+    ("PANW", "Palo Alto Networks", "Cybersecurity", ["NASDAQ", "SP500"]),
+    ("CRWD", "CrowdStrike", "Cybersecurity", ["NASDAQ", "SP500"]),
+    ("NET", "Cloudflare", "Cybersecurity", ["NYSE"]),
+    ("SNOW", "Snowflake", "Data Cloud", ["NYSE"]),
+    ("DDOG", "Datadog", "Cloud SW", ["NASDAQ"]),
+    ("MDB", "MongoDB", "Database", ["NASDAQ"]),
+    ("ZS", "Zscaler", "Cybersecurity", ["NASDAQ"]),
+    ("IBM", "IBM", "Enterprise Tech", ["NYSE", "SP500", "DOW"]),
+    ("CSCO", "Cisco Systems", "Networking", ["NASDAQ", "SP500", "DOW"]),
+    ("LLY", "Eli Lilly", "Healthcare", ["NYSE", "SP500"]),
+    ("UNH", "UnitedHealth Group", "Healthcare", ["NYSE", "SP500", "DOW"]),
+    ("ISRG", "Intuitive Surgical", "MedTech", ["NASDAQ", "SP500"]),
+    ("JNJ", "Johnson & Johnson", "Healthcare", ["NYSE", "SP500", "DOW"]),
+    ("ABBV", "AbbVie", "Healthcare", ["NYSE", "SP500"]),
+    ("MRK", "Merck & Co", "Healthcare", ["NYSE", "SP500", "DOW"]),
+    ("PFE", "Pfizer", "Healthcare", ["NYSE", "SP500"]),
+    ("AMGN", "Amgen", "Healthcare", ["NASDAQ", "SP500", "DOW"]),
+    ("GILD", "Gilead Sciences", "Healthcare", ["NASDAQ", "SP500"]),
+    ("TMO", "Thermo Fisher Scientific", "MedTech", ["NYSE", "SP500"]),
+    ("WMT", "Walmart", "Consumer", ["NYSE", "SP500", "DOW"]),
+    ("COST", "Costco Wholesale", "Consumer", ["NASDAQ", "SP500"]),
+    ("HD", "Home Depot", "Retail", ["NYSE", "SP500", "DOW"]),
+    ("LOW", "Lowe's", "Retail", ["NYSE", "SP500"]),
+    ("MCD", "McDonald's", "Consumer", ["NYSE", "SP500", "DOW"]),
+    ("SBUX", "Starbucks", "Consumer", ["NASDAQ", "SP500"]),
+    ("NKE", "Nike", "Apparel", ["NYSE", "SP500", "DOW"]),
+    ("KO", "Coca-Cola", "Beverages", ["NYSE", "SP500", "DOW"]),
+    ("PEP", "PepsiCo", "Beverages", ["NASDAQ", "SP500"]),
+    ("PG", "Procter & Gamble", "Consumer", ["NYSE", "SP500", "DOW"]),
+    ("DIS", "Walt Disney", "Media", ["NYSE", "SP500", "DOW"]),
+    ("NFLX", "Netflix", "Streaming", ["NASDAQ", "SP500"]),
+    ("UBER", "Uber Technologies", "Mobility", ["NYSE", "SP500"]),
+    ("ABNB", "Airbnb", "Travel", ["NASDAQ", "SP500"]),
+    ("BKNG", "Booking Holdings", "Travel", ["NASDAQ", "SP500"]),
+    ("JPM", "JPMorgan Chase", "Financials", ["NYSE", "SP500", "DOW"]),
+    ("BAC", "Bank of America", "Financials", ["NYSE", "SP500"]),
+    ("WFC", "Wells Fargo", "Financials", ["NYSE", "SP500"]),
+    ("GS", "Goldman Sachs", "Financials", ["NYSE", "SP500", "DOW"]),
+    ("MS", "Morgan Stanley", "Financials", ["NYSE", "SP500"]),
+    ("BLK", "BlackRock", "Asset Mgmt", ["NYSE", "SP500"]),
+    ("V", "Visa", "Payments", ["NYSE", "SP500", "DOW"]),
+    ("MA", "Mastercard", "Payments", ["NYSE", "SP500"]),
+    ("AXP", "American Express", "Payments", ["NYSE", "SP500", "DOW"]),
+    ("PYPL", "PayPal Holdings", "Fintech", ["NASDAQ", "SP500"]),
+    ("HOOD", "Robinhood Markets", "Fintech", ["NASDAQ"]),
+    ("COIN", "Coinbase Global", "Fintech", ["NASDAQ"]),
+    ("SOFI", "SoFi Technologies", "Fintech", ["NASDAQ"]),
+    ("NU", "Nu Holdings", "Fintech", ["NYSE"]),
+    ("BRK-B", "Berkshire Hathaway", "Conglomerate", ["NYSE", "SP500"]),
+    ("GEV", "GE Vernova", "Power & Grid", ["NYSE", "SP500"]),
+    ("GE", "GE Aerospace", "Aerospace", ["NYSE", "SP500"]),
+    ("CEG", "Constellation Energy", "Nuclear Power", ["NASDAQ", "SP500"]),
+    ("VST", "Vistra Corp", "Power", ["NYSE", "SP500"]),
+    ("OKLO", "Oklo Inc", "Nuclear Power", ["NYSE"]),
+    ("SMR", "NuScale Power", "Nuclear Power", ["NYSE"]),
+    ("RKLB", "Rocket Lab", "Space & Defense", ["NASDAQ"]),
+    ("BA", "Boeing", "Aerospace", ["NYSE", "SP500", "DOW"]),
+    ("LMT", "Lockheed Martin", "Defense", ["NYSE", "SP500"]),
+    ("RTX", "RTX Corp", "Defense", ["NYSE", "SP500"]),
+    ("CAT", "Caterpillar", "Industrials", ["NYSE", "SP500", "DOW"]),
+    ("DE", "Deere & Company", "Industrials", ["NYSE", "SP500"]),
+    ("HON", "Honeywell", "Industrials", ["NASDAQ", "SP500", "DOW"]),
+    ("BE", "Bloom Energy", "Clean Energy", ["NYSE"]),
+    ("IONQ", "IonQ", "Quantum", ["NYSE"]),
+    ("RGTI", "Rigetti Computing", "Quantum", ["NASDAQ"]),
+    ("QBTS", "D-Wave Quantum", "Quantum", ["NYSE"]),
+    ("TEM", "Tempus AI", "Healthcare AI", ["NASDAQ"]),
+    ("SOUN", "SoundHound AI", "Voice AI", ["NASDAQ"]),
+    ("RIVN", "Rivian Automotive", "EV", ["NASDAQ"]),
+    ("XOM", "Exxon Mobil", "Energy", ["NYSE", "SP500"]),
+    ("CVX", "Chevron", "Energy", ["NYSE", "SP500", "DOW"]),
+]
+
 # =========================================================
-# 4. 전 상장 보통주 마스터 인덱스 수집
+# 6. 전 상장 보통주 통합 디렉토리 구축 (KRX KIND + 내장 마스터 + S&P500/DOW/NASDAQ)
 # =========================================================
-@st.cache_data(ttl=3600 * 6)
+@st.cache_data(ttl=3600 * 12)
 def get_global_common_directory():
-    kr_dir = []
-    seen_kr = set()
+    kr_map = {}
+    # 1) 내장 코스피·코스닥 핵심 상장주 우선 등록 (절대 0개가 되지 않도록 보장)
+    for code, name, mkt in BUILTIN_KR_MASTER:
+        kr_map[code] = {
+            "ticker": code,
+            "name": name,
+            "searchKeys": f"{code} {name}".upper(),
+            "market": "KR",
+            "indices": [mkt]
+        }
 
-    def fetch_naver_page(args):
-        sosok, mkt, page = args
-        url = f"https://finance.naver.com/sise/sise_market_sum.nhn?sosok={sosok}&page={page}"
-        headers = {"User-Agent": "Mozilla/5.0"}
-        out = []
-        try:
-            res = requests.get(url, headers=headers, timeout=4)
-            res.encoding = "euc-kr"
-            soup = BeautifulSoup(res.text, "html.parser")
-            for a_tag in soup.select("table.type_2 tbody tr a.tltle"):
-                m = re.search(r"code=(\d{6})", a_tag.get("href", ""))
-                if not m:
-                    continue
-                code = m.group(1)
-                name = a_tag.text.strip()
-                if is_valid_kr_common_stock(code, name):
-                    out.append({"ticker": code, "name": name, "market": "KR", "indices": [mkt]})
-        except Exception:
-            pass
-        return out
+    # 2) 한국거래소(KRX KIND) 공식 상장법인 전체 목록(코스피·코스닥 전종목 약 2,500개) 실시간 병합
+    try:
+        kind_url = "https://kind.krx.co.kr/corpgeneral/corpList.do?method=download&searchType=13"
+        r_kind = requests.get(kind_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        if r_kind.status_code == 200 and len(r_kind.content) > 1000:
+            tables = pd.read_html(io.BytesIO(r_kind.content), encoding="euc-kr")
+            if tables:
+                df_k = tables[0]
+                for _, row in df_k.iterrows():
+                    raw_code = str(row.get("종목코드", "")).strip()
+                    code = raw_code.zfill(6)
+                    name = str(row.get("회사명", "")).strip()
+                    mkt_raw = str(row.get("시장구분", "")).strip()
+                    if not is_valid_kr_common_stock(code, name):
+                        continue
+                    idx_lbl = "KOSDAQ" if "코스닥" in mkt_raw else "KOSPI"
+                    kr_map[code] = {
+                        "ticker": code,
+                        "name": name,
+                        "searchKeys": f"{code} {name}".upper(),
+                        "market": "KR",
+                        "indices": [idx_lbl]
+                    }
+    except Exception:
+        pass
 
-    tasks = [(0, "KOSPI", p) for p in range(1, 13)] + [(1, "KOSDAQ", p) for p in range(1, 13)]
-    with ThreadPoolExecutor(max_workers=10) as ex:
-        for batch in ex.map(fetch_naver_page, tasks):
-            for item in batch:
-                if item["ticker"] not in seen_kr:
-                    seen_kr.add(item["ticker"])
-                    kr_dir.append(item)
-
+    # 3) 미국 주식 통합 디렉토리 (영문 티커 + 한글명 + 영문 회사명 모두 searchKeys에 결합)
     us_map = {}
+    for sym, eng, sec, idxs in BUILTIN_US_MASTER:
+        ko = US_KO_NAMES.get(sym, "")
+        disp = f"{ko} ({eng})" if ko else eng
+        us_map[sym] = {
+            "ticker": sym,
+            "name": disp,
+            "engName": eng,
+            "searchKeys": f"{sym} {ko} {eng}".upper(),
+            "market": "US",
+            "sector": sec,
+            "indices": list(idxs)
+        }
+
+    # Wikipedia S&P 500 / DOW / NASDAQ-100 추가 병합
     headers = {"User-Agent": "Mozilla/5.0"}
     try:
-        r_sp = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", headers=headers, timeout=5)
-        df_sp = pd.read_html(r_sp.text)[0]
+        r_sp = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", headers=headers, timeout=4)
+        df_sp = pd.read_html(io.StringIO(r_sp.text))[0]
         for _, row in df_sp.iterrows():
             sym = str(row["Symbol"]).strip().replace(".", "-")
             eng = str(row["Security"]).strip()
             sec = str(row.get("GICS Sector", "Equities")).strip()
-            ko = US_KO_NAMES.get(sym)
+            ko = US_KO_NAMES.get(sym, "")
             disp = f"{ko} ({eng})" if ko else eng
-            us_map[sym] = {"ticker": sym, "name": disp, "engName": eng, "market": "US", "sector": sec, "indices": ["SP500"]}
+            if sym not in us_map:
+                us_map[sym] = {
+                    "ticker": sym, "name": disp, "engName": eng,
+                    "searchKeys": f"{sym} {ko} {eng}".upper(),
+                    "market": "US", "sector": sec, "indices": ["SP500"]
+                }
+            elif "SP500" not in us_map[sym]["indices"]:
+                us_map[sym]["indices"].append("SP500")
     except Exception:
         pass
 
     try:
-        r_dow = requests.get("https://en.wikipedia.org/wiki/Dow_Jones_Industrial_Average", headers=headers, timeout=5)
-        for tbl in pd.read_html(r_dow.text):
+        r_dow = requests.get("https://en.wikipedia.org/wiki/Dow_Jones_Industrial_Average", headers=headers, timeout=4)
+        for tbl in pd.read_html(io.StringIO(r_dow.text)):
             if "Symbol" in tbl.columns:
                 for _, row in tbl.iterrows():
                     sym = str(row["Symbol"]).strip().replace(".", "-")
                     eng = str(row.get("Company", sym)).strip()
-                    if sym in us_map:
-                        if "DOW" not in us_map[sym]["indices"]:
-                            us_map[sym]["indices"].append("DOW")
-                    else:
-                        ko = US_KO_NAMES.get(sym)
-                        disp = f"{ko} ({eng})" if ko else eng
-                        us_map[sym] = {"ticker": sym, "name": disp, "engName": eng, "market": "US", "sector": "DOW30", "indices": ["DOW"]}
+                    ko = US_KO_NAMES.get(sym, "")
+                    disp = f"{ko} ({eng})" if ko else eng
+                    if sym not in us_map:
+                        us_map[sym] = {
+                            "ticker": sym, "name": disp, "engName": eng,
+                            "searchKeys": f"{sym} {ko} {eng}".upper(),
+                            "market": "US", "sector": "DOW30", "indices": ["DOW"]
+                        }
+                    elif "DOW" not in us_map[sym]["indices"]:
+                        us_map[sym]["indices"].append("DOW")
                 break
     except Exception:
         pass
 
-    try:
-        r_ndq = requests.get("https://en.wikipedia.org/wiki/Nasdaq-100", headers=headers, timeout=5)
-        for tbl in pd.read_html(r_ndq.text):
-            col_sym = "Ticker" if "Ticker" in tbl.columns else ("Symbol" if "Symbol" in tbl.columns else None)
-            if col_sym:
-                for _, row in tbl.iterrows():
-                    sym = str(row[col_sym]).strip().replace(".", "-")
-                    eng = str(row.get("Company", sym)).strip()
-                    if sym in us_map:
-                        if "NASDAQ" not in us_map[sym]["indices"]:
-                            us_map[sym]["indices"].append("NASDAQ")
-                    else:
-                        ko = US_KO_NAMES.get(sym)
-                        disp = f"{ko} ({eng})" if ko else eng
-                        us_map[sym] = {"ticker": sym, "name": disp, "engName": eng, "market": "US", "sector": "NASDAQ", "indices": ["NASDAQ"]}
-                break
-    except Exception:
-        pass
-
-    extra_us_core = [
-        ("AMD", "Advanced Micro Devices", "Semiconductors", ["NASDAQ", "SP500"]),
-        ("NVDA", "NVIDIA", "Semiconductors", ["NASDAQ", "SP500", "DOW"]),
-        ("TSM", "Taiwan Semiconductor", "Semiconductors", ["NYSE"]),
-        ("CRWV", "CoreWeave", "AI Cloud", ["NASDAQ"]),
-        ("NBIS", "Nebius Group", "AI Cloud", ["NASDAQ"]),
-        ("ALAB", "Astera Labs", "Semiconductors", ["NASDAQ"]),
-        ("PLTR", "Palantir Technologies", "AI Software", ["NASDAQ", "SP500"]),
-        ("RKLB", "Rocket Lab", "Space & Defense", ["NASDAQ"]),
-        ("BE", "Bloom Energy", "Clean Energy", ["NYSE"]),
-        ("IONQ", "IonQ", "Quantum", ["NYSE"]),
-        ("HOOD", "Robinhood Markets", "Fintech", ["NASDAQ"]),
-        ("COIN", "Coinbase Global", "Fintech", ["NASDAQ"]),
-    ]
-    for sym, eng, sec, idxs in extra_us_core:
-        ko = US_KO_NAMES.get(sym)
-        disp = f"{ko} ({eng})" if ko else eng
-        if sym not in us_map:
-            us_map[sym] = {"ticker": sym, "name": disp, "engName": eng, "market": "US", "sector": sec, "indices": idxs}
-        else:
-            for ix in idxs:
-                if ix not in us_map[sym]["indices"]:
-                    us_map[sym]["indices"].append(ix)
-
-    return kr_dir, list(us_map.values())
+    return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 5. 실시간 시세 & 재무 데이터 수집 + 5대 대가 판정 엔진
+# 7. 실시간 시세 & 재무 데이터 수집 + 5대 대가 판정 엔진
 # =========================================================
 def fetch_naver_kr_realtime(code):
     try:
@@ -485,7 +658,7 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     return rec, bars
 
 # =========================================================
-# 6. 초기 핵심 유니버스 로드
+# 8. 초기 핵심 유니버스 로드
 # =========================================================
 INITIAL_KR = [
     ("012330.KS", "012330", "현대모비스", ["KOSPI"], "자동차부품"),
@@ -531,8 +704,8 @@ INITIAL_KR = [
 
 INITIAL_US = [
     ("NVDA", "NVDA", "엔비디아 (NVIDIA)", ["NASDAQ", "SP500", "DOW"], "Semiconductors"),
-    ("AMD", "AMD", "AMD (Advanced Micro Devices)", ["NASDAQ", "SP500"], "Semiconductors"),
-    ("TSM", "TSM", "TSMC (Taiwan Semiconductor)", ["NYSE"], "Semiconductors"),
+    ("AMD", "AMD", "에이엠디 (AMD)", ["NASDAQ", "SP500"], "Semiconductors"),
+    ("TSM", "TSM", "티에스엠씨 (TSMC)", ["NYSE"], "Semiconductors"),
     ("AVGO", "AVGO", "브로드컴 (Broadcom)", ["NASDAQ", "SP500"], "Semiconductors"),
     ("MU", "MU", "마이크론 (Micron)", ["NASDAQ", "SP500"], "Semiconductors"),
     ("CRWV", "CRWV", "코어위브 (CoreWeave)", ["NASDAQ"], "AI Cloud"),
@@ -541,13 +714,13 @@ INITIAL_US = [
     ("MSFT", "MSFT", "마이크로소프트 (Microsoft)", ["NASDAQ", "SP500", "DOW"], "Big Tech"),
     ("AMZN", "AMZN", "아마존 (Amazon)", ["NASDAQ", "SP500", "DOW"], "Big Tech"),
     ("META", "META", "메타 (Meta Platforms)", ["NASDAQ", "SP500"], "Big Tech"),
-    ("GOOGL", "GOOGL", "알파벳 (Alphabet)", ["NASDAQ", "SP500"], "Big Tech"),
+    ("GOOGL", "GOOGL", "알파벳 구글 (Alphabet)", ["NASDAQ", "SP500"], "Big Tech"),
     ("PLTR", "PLTR", "팔란티어 (Palantir)", ["NASDAQ", "SP500"], "AI Software"),
     ("PANW", "PANW", "팔로알토 네트웍스 (Palo Alto)", ["NASDAQ", "SP500"], "Cybersecurity"),
     ("CRWD", "CRWD", "크라우드스트라이크 (CrowdStrike)", ["NASDAQ", "SP500"], "Cybersecurity"),
     ("LLY", "LLY", "일라이릴리 (Eli Lilly)", ["NYSE", "SP500"], "Healthcare"),
     ("WMT", "WMT", "월마트 (Walmart)", ["NYSE", "SP500", "DOW"], "Consumer"),
-    ("JPM", "JPM", "JP모건 체이스 (JPMorgan)", ["NYSE", "SP500", "DOW"], "Financials"),
+    ("JPM", "JPM", "제이피모건 (JPMorgan Chase)", ["NYSE", "SP500", "DOW"], "Financials"),
     ("PYPL", "PYPL", "페이팔 (PayPal)", ["NASDAQ", "SP500"], "Fintech"),
     ("RKLB", "RKLB", "로켓랩 (Rocket Lab)", ["NASDAQ"], "Space & Defense"),
     ("BE", "BE", "블룸에너지 (Bloom Energy)", ["NYSE"], "Clean Energy"),
@@ -608,7 +781,7 @@ kr_dir, us_dir = get_global_common_directory()
 stocks_by_mkt, bars_by_ticker, updated_at, bench_ret = build_initial_universe()
 
 # =========================================================
-# 7. 자동완성 선택 또는 직접 검색 시 실시간 온디맨드 분석
+# 9. 자동완성 선택 또는 직접 검색 시 실시간 온디맨드 분석
 # =========================================================
 if "extra_stocks" not in st.session_state:
     st.session_state.extra_stocks = []
@@ -630,7 +803,7 @@ if lookup_q:
     else:
         dir_hit = None
         for d_item in (kr_dir + us_dir):
-            if d_item["ticker"].upper() == q_up or q_up in d_item["name"].upper():
+            if d_item["ticker"].upper() == q_up or q_up in d_item.get("searchKeys", d_item["name"].upper()):
                 dir_hit = d_item
                 break
 
@@ -724,7 +897,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False)
 
 # =========================================================
-# 8. FitValue Investing + 완결형 Gemini AI 사이드바
+# 10. FitValue Investing 프론트엔드 (한 글자 즉시 자동완성 + 한·영 통합 매칭)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko" class="dark">
@@ -792,15 +965,15 @@ full_html = f"""<!DOCTYPE html>
           <button id="reload-btn" type="button" class="p-2 rounded-xl bg-[#131A2A] hover:bg-slate-800 border border-[#1E293B] text-slate-300 hover:text-emerald-300 transition-colors" title="홈으로">↻</button>
         </div>
       </div>
-      <!-- 통합 검색창 + 실시간 자동완성 드롭다운 -->
+      <!-- 통합 검색창 + 한 글자 즉시 자동완성 드롭다운 -->
       <div id="search-wrapper" class="relative">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
-            <input id="global-search-input" type="text" autocomplete="off" placeholder="전종목 자동완성 검색 (지니언스, 안랩, 현대모비스, 삼성전자, AMD, 엔비디아, NVDA...)" class="w-full px-4 py-2 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
+            <input id="global-search-input" type="text" autocomplete="off" placeholder="한 글자만 입력해도 자동완성 (예: 삼, 현, 알, 지, 엔비디아, NVDA, 코어위브, CRWV, 에이엠디, AMD)" class="w-full px-4 py-2 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
           </div>
           <button id="search-submit-btn" type="button" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-[#0B0F19] transition-colors shrink-0">정밀진단</button>
         </div>
-        <div id="search-dropdown" class="hidden absolute left-0 right-0 mt-1.5 bg-[#131A2A] border border-[#1E293B] rounded-xl shadow-2xl overflow-hidden z-50 max-h-80 overflow-y-auto"></div>
+        <div id="search-dropdown" class="hidden absolute left-0 right-0 mt-1.5 bg-[#131A2A] border border-emerald-500/40 rounded-xl shadow-2xl overflow-hidden z-[90] max-h-80 overflow-y-auto"></div>
       </div>
     </div>
   </header>
@@ -886,7 +1059,7 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // Gemini AI 실시간 컨텍스트 요약 & 잘림 방지 완결형 호출
+      // Gemini AI 실시간 컨텍스트 요약 & 완결형 호출
       // =========================================================
       function buildLiveContextSummary() {{
         var all = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
@@ -1517,38 +1690,56 @@ full_html = f"""<!DOCTYPE html>
         renderMain();
       }}
 
+      // =========================================================
+      // 한 글자 즉시 자동완성 (코스피·코스닥 + 미국 영문/한글 동시 지원)
+      // =========================================================
       function renderSearchDropdown(q) {{
         var dd = document.getElementById("search-dropdown");
         if (!dd) return;
         var rawQ = String(q || "").trim();
         var query = rawQ.toUpperCase();
-        if (!query) {{ dd.classList.add("hidden"); dd.innerHTML = ""; return; }}
+        if (!query) {{
+          dd.classList.add("hidden");
+          dd.innerHTML = "";
+          return;
+        }}
 
         var dirList = window.__MS_DATA__.DIR || [];
         var loadedAll = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
         var loadedMap = {{}};
-        for (var i = 0; i < loadedAll.length; i++) loadedMap[loadedAll[i].ticker.toUpperCase()] = loadedAll[i];
+        for (var i = 0; i < loadedAll.length; i++) {{
+          loadedMap[loadedAll[i].ticker.toUpperCase()] = loadedAll[i];
+        }}
 
-        var exactHits = [], partialHits = [];
+        // 1순위: 티커 또는 종목명 앞글자(startsWith) 일치, 2순위: 전체 searchKeys(한글/영문/티커) 포함 일치
+        var prefixHits = [], containsHits = [];
         for (var d = 0; d < dirList.length; d++) {{
           var item = dirList[d];
-          var tkUp = item.ticker.toUpperCase();
-          var nmUp = item.name.toUpperCase();
-          if (tkUp === query || nmUp === query) exactHits.push(item);
-          else if (tkUp.indexOf(query) !== -1 || nmUp.indexOf(query) !== -1) partialHits.push(item);
-        }}
-        var merged = exactHits.concat(partialHits).slice(0, 12);
+          var tkUp = String(item.ticker || "").toUpperCase();
+          var nmUp = String(item.name || "").toUpperCase();
+          var keysUp = String(item.searchKeys || (tkUp + " " + nmUp)).toUpperCase();
 
+          if (tkUp.indexOf(query) === 0 || nmUp.indexOf(query) === 0) {{
+            prefixHits.push(item);
+          }} else if (keysUp.indexOf(query) !== -1) {{
+            containsHits.push(item);
+          }}
+        }}
+
+        var merged = prefixHits.concat(containsHits).slice(0, 15);
         var rows = merged.map(function (it) {{
           var loadedObj = loadedMap[it.ticker.toUpperCase()];
+          var mktFlag = it.market === "KR"
+            ? "<span class=\\"px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[10px] font-bold mr-1.5\\">KR</span>"
+            : "<span class=\\"px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold mr-1.5\\">US</span>";
           var idxBadge = (it.indices || []).join(" · ");
           var statusTag = loadedObj
             ? "<span class=\\"text-emerald-300 font-bold\\">" + loadedObj.passCount + "/5관왕</span>"
-            : "<span class=\\"text-blue-300 text-[11px] font-semibold\\">실시간 진단 ↗</span>";
-          return "<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(it.ticker) + "\\" data-market=\\"" + esc(it.market) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs hover:bg-slate-800 flex items-center justify-between border-b border-[#1E293B]\\"><span><strong class=\\"text-white\\">" + esc(it.name) + "</strong> <span class=\\"text-slate-400 ml-1.5\\">" + esc(it.ticker) + " · " + esc(idxBadge) + "</span></span>" + statusTag + "</button>";
+            : "<span class=\\"text-slate-300 text-[11px] font-semibold\\">정밀진단 ↗</span>";
+          return "<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(it.ticker) + "\\" data-market=\\"" + esc(it.market) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs hover:bg-slate-800 flex items-center justify-between border-b border-[#1E293B]\\"><span>" + mktFlag + "<strong class=\\"text-white\\">" + esc(it.name) + "</strong> <span class=\\"text-slate-400 ml-1.5\\">" + esc(it.ticker) + " · " + esc(idxBadge) + "</span></span>" + statusTag + "</button>";
         }});
 
-        rows.push("<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(rawQ) + "\\" data-market=\\"\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-950/30 hover:bg-emerald-900/40 text-emerald-300 font-bold flex items-center justify-between\\"><span>🔍 '" + esc(rawQ) + "' 전종목 실시간 조회 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
+        rows.push("<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(rawQ) + "\\" data-market=\\"\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-950/35 hover:bg-emerald-900/50 text-emerald-300 font-bold flex items-center justify-between\\"><span>🔍 '" + esc(rawQ) + "' 실시간 전종목 검색 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
         dd.innerHTML = rows.join("");
         dd.classList.remove("hidden");
       }}
@@ -1591,8 +1782,9 @@ full_html = f"""<!DOCTYPE html>
         var dirList = window.__MS_DATA__.DIR || [];
         var up = q.toUpperCase();
         var exact = dirList.find(function (x) {{ return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up; }});
-        var partial = dirList.find(function (x) {{ return x.name.toUpperCase().indexOf(up) !== -1 || x.ticker.toUpperCase().indexOf(up) !== -1; }});
-        var target = exact || partial;
+        var prefix = dirList.find(function (x) {{ return x.ticker.toUpperCase().indexOf(up) === 0 || x.name.toUpperCase().indexOf(up) === 0; }});
+        var partial = dirList.find(function (x) {{ return String(x.searchKeys || "").indexOf(up) !== -1; }});
+        var target = exact || prefix || partial;
         if (target) openStockByTickerOrQuery(target.ticker, target.market);
         else openStockByTickerOrQuery(q, "");
       }}
@@ -2126,6 +2318,8 @@ full_html = f"""<!DOCTYPE html>
 
       var searchInp = document.getElementById("global-search-input");
       searchInp.addEventListener("input", function (e) {{ renderSearchDropdown(e.target.value); }});
+      searchInp.addEventListener("compositionupdate", function (e) {{ renderSearchDropdown(e.target.value); }});
+      searchInp.addEventListener("keyup", function (e) {{ if (e.key !== "Enter") renderSearchDropdown(e.target.value); }});
       searchInp.addEventListener("focus", function (e) {{ if (e.target.value.trim()) renderSearchDropdown(e.target.value); }});
       searchInp.addEventListener("keydown", function (e) {{ if (e.key === "Enter") handleSearchSubmit(); }});
 

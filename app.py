@@ -27,7 +27,7 @@ try:
 except Exception:
     gemini_api_key = os.environ.get("GEMINI_API_KEY", "")
 
-# iframe 높이를 브라우저 화면 높이(100vh)에 정확히 고정하여 스크롤 없이 첫 화면에 AI 입력창이 보이도록 설정
+# iframe 높이를 브라우저 화면 높이(100vh)에 고정하여 스크롤 없이 첫 화면에 AI 입력창이 보이도록 설정
 st.markdown("""
 <style>
     header[data-testid="stHeader"] { display: none !important; }
@@ -724,7 +724,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False)
 
 # =========================================================
-# 8. FitValue Investing + 화면 높이 맞춤 Gemini AI 사이드바
+# 8. FitValue Investing + 자동 모델 폴백 Gemini AI 사이드바
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko" class="dark">
@@ -805,7 +805,7 @@ full_html = f"""<!DOCTYPE html>
     </div>
   </header>
 
-  <!-- 메인 스크롤 영역 (독립 스크롤) -->
+  <!-- 메인 스크롤 영역 -->
   <div class="flex-1 overflow-y-auto">
     <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4"></main>
     <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-5 mt-2 border-t border-[#1E293B]/70 text-[11px] text-slate-500 flex flex-col sm:flex-row justify-between gap-2">
@@ -817,7 +817,7 @@ full_html = f"""<!DOCTYPE html>
   <!-- 백테스트 모달 -->
   <div id="backtest-modal-root" style="display:none;" class="hidden fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"></div>
 
-  <!-- 우측 슬라이드 Gemini AI 애널리스트 사이드바 (Manage app 위쪽까지 여백 확보로 클릭 방해 제로) -->
+  <!-- 우측 슬라이드 Gemini AI 애널리스트 사이드바 -->
   <div id="ai-drawer-root" style="display:none;" class="fixed top-0 right-0 bottom-0 z-[110] w-full sm:w-[440px] bg-[#0F1624] border-l border-indigo-500/40 shadow-2xl flex flex-col pb-12"></div>
 
   <script>
@@ -886,7 +886,7 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // Gemini AI 실시간 컨텍스트 요약 및 API 호출
+      // Gemini AI 실시간 컨텍스트 요약 & 자동 모델 폴백 호출
       // =========================================================
       function buildLiveContextSummary() {{
         var all = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
@@ -923,31 +923,53 @@ full_html = f"""<!DOCTYPE html>
 
         var sysPrompt = "당신은 FitValue Investing 플랫폼의 수석 퀀트·가치투자 애널리스트입니다. 아래 제공된 실시간 스크리닝 데이터를 근거로, 각 투자대가(윌리엄 오닐, 피터 린치, 마크 미너비니, 제시 리버모어, 켄 피셔)의 기준에 비추어 왜 특정 종목이 통과(PASS) 또는 탈락(FAIL)/주의(WARN)했는지 구체적인 수치를 인용해 명확하고 알기 쉽게 설명하세요. 한국어로 답변하며 핵심 포인트는 불릿으로 정리하세요.\\n\\n" + buildLiveContextSummary();
 
-        try {{
-          var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(key);
-          var res = await _origFetch(endpoint, {{
-            method: "POST",
-            headers: {{ "Content-Type": "application/json" }},
-            body: JSON.stringify({{
-              systemInstruction: {{ parts: [{{ text: sysPrompt }}] }},
-              contents: [{{ role: "user", parts: [{{ text: q }}] }}],
-              generationConfig: {{ temperature: 0.35, maxOutputTokens: 1200 }}
-            }})
-          }});
-          var data = await res.json();
-          if (!res.ok) {{
-            var errMsg = (data && data.error && data.error.message) ? data.error.message : ("HTTP " + res.status);
-            state.ai.messages.push({{ role: "assistant", text: "⚠ API 호출 오류: " + errMsg }});
-          }} else {{
-            var reply = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0].text) || "응답을 생성하지 못했습니다.";
-            state.ai.messages.push({{ role: "assistant", text: reply }});
+        var fallbackModels = [
+          "gemini-3.5-flash-lite",
+          "gemini-3-flash-preview",
+          "gemini-2.5-flash"
+        ];
+
+        var lastErrorMsg = "";
+        var successReply = "";
+
+        for (var i = 0; i < fallbackModels.length; i++) {{
+          var modelName = fallbackModels[i];
+          try {{
+            var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + modelName + ":generateContent?key=" + encodeURIComponent(key);
+            var res = await _origFetch(endpoint, {{
+              method: "POST",
+              headers: {{ "Content-Type": "application/json" }},
+              body: JSON.stringify({{
+                systemInstruction: {{ parts: [{{ text: sysPrompt }}] }},
+                contents: [{{ role: "user", parts: [{{ text: q }}] }}],
+                generationConfig: {{ temperature: 0.35, maxOutputTokens: 1200 }}
+              }})
+            }});
+            var data = await res.json();
+            if (res.ok) {{
+              successReply = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0].text) || "";
+              if (successReply) break;
+            }} else {{
+              lastErrorMsg = (data && data.error && data.error.message) ? data.error.message : ("HTTP " + res.status);
+              if (res.status === 503 || res.status === 429 || lastErrorMsg.toLowerCase().indexOf("high demand") !== -1) {{
+                continue;
+              }} else {{
+                break;
+              }}
+            }}
+          }} catch (err) {{
+            lastErrorMsg = String(err.message || err);
           }}
-        }} catch (err) {{
-          state.ai.messages.push({{ role: "assistant", text: "⚠ 네트워크 오류: " + String(err.message || err) }});
-        }} finally {{
-          state.ai.loading = false;
-          renderAiDrawer();
         }}
+
+        if (successReply) {{
+          state.ai.messages.push({{ role: "assistant", text: successReply }});
+        }} else {{
+          state.ai.messages.push({{ role: "assistant", text: "⚠ API 호출 오류: " + (lastErrorMsg || "모든 모델이 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주세요.") }});
+        }}
+
+        state.ai.loading = false;
+        renderAiDrawer();
       }}
 
       function formatAiMarkdown(txt) {{
@@ -978,7 +1000,6 @@ full_html = f"""<!DOCTYPE html>
           html.push("</div>");
         }}
 
-        // 원클릭 추천 질문 칩
         html.push("<div class=\\"px-3.5 py-2 border-b border-[#1E293B] bg-[#0B0F19]/60 flex flex-wrap gap-1.5 shrink-0\\">");
         var quickPrompts = [
           "지니언스는 선정됐는데 안랩은 왜 탈락했어?",
@@ -994,7 +1015,6 @@ full_html = f"""<!DOCTYPE html>
         }}
         html.push("</div>");
 
-        // 대화 메시지 영역 (남은 높이를 유연하게 차지하며 내부 스크롤)
         html.push("<div id=\\"ai-chat-scroll\\" class=\\"flex-1 p-3.5 overflow-y-auto space-y-2.5 text-xs leading-relaxed min-h-0\\">");
         for (var m = 0; m < state.ai.messages.length; m++) {{
           var msg = state.ai.messages[m];
@@ -1009,7 +1029,6 @@ full_html = f"""<!DOCTYPE html>
         }}
         html.push("</div>");
 
-        // 하단 질문 입력바 (Manage app 배지 위쪽에 안정적으로 위치)
         html.push("<div class=\\"p-3 border-t border-[#1E293B] bg-[#131A2A] flex items-center gap-2 shrink-0\\">");
         html.push("  <input id=\\"ai-chat-input\\" type=\\"text\\" value=\\"" + esc(state.ai.input) + "\\" placeholder=\\"여기에 질문을 입력하고 Enter를 누르세요...\\" class=\\"flex-1 px-3.5 py-2.5 rounded-xl bg-[#0B0F19] border border-indigo-500/40 focus:border-indigo-400 text-xs text-white outline-none\\" />");
         html.push("  <button type=\\"button\\" data-action=\\"ai-send-btn\\" class=\\"px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-extrabold shrink-0\\">질문</button>");

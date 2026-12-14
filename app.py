@@ -80,12 +80,13 @@ def is_valid_kr_common_stock(code, name):
     return True
 
 # =========================================================
-# 3. 기본 검증 펀더멘털 맵
+# 3. 기본 검증 펀더멘털 맵 (주요 종목 보정용)
 # =========================================================
 VERIFIED_FUND_MAP = {
     "005850": (7.1, 0.83, 0.42, 12.1, 13.4, -108.8, -2.4, 9.1, 6.1, 3200),
     "012330": (6.8, 0.58, 0.44, 9.4, 42.5, 28.0, 24.0, 11.2, 2.1, 48000),
     "097950": (12.4, 0.68, 0.22, 6.2, 68.0, 18.0, 15.0, 6.8, 1.8, 18000),
+    "128940": (31.7, 3.85, 2.95, 13.8, 62.5, 28.4, 24.0, 12.5, 0.2, 1650),
     "005930": (11.4, 1.12, 1.35, 10.8, 26.4, 145.0, 120.0, 22.5, 2.3, 450000),
     "000660": (8.9, 1.85, 2.15, 24.5, 58.2, 310.0, 280.0, 68.4, 1.1, 180000),
     "042700": (24.5, 7.20, 8.40, 31.2, 21.0, 180.0, 150.0, 95.0, 0.8, 2800),
@@ -744,7 +745,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False)
 
 # =========================================================
-# 7. 프론트엔드 (줄맞춤 정돈 + 스크롤 테이블 헤더 고정 + 중앙정렬/말풍선)
+# 7. 프론트엔드 (전종목 실시간 재무제표 파서 연동)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -925,7 +926,7 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // 다중 프록시 & 실시간 KRX / 미국 전종목 조회 엔진
+      // 다중 프록시 & 실시간 KRX / 미국 전종목 재무 + 차트 수집 엔진
       // =========================================================
       async function fetchWithProxies(targetUrl, asText) {{
         var proxies = [
@@ -945,6 +946,95 @@ full_html = f"""<!DOCTYPE html>
           }} catch (e) {{}}
         }}
         return null;
+      }}
+
+      function parseCleanNumber(raw) {{
+        if (raw == null) return null;
+        var s = String(raw).replace(/<[^>]+>/g, "").replace(/[,%배원억원조\s]/g, "").trim();
+        if (!s || s === "-" || s === "N/A" || s === "적자" || s === "흑전" || s === "적전") return null;
+        var v = Number(s);
+        return isFinite(v) ? v : null;
+      }}
+
+      // 네이버 모바일 증권 투자지표(PER, PBR, 배당수익률) + 네이버 금융 기업실적(ROE, 부채비율, 매출/EPS 성장률, PSR) 실시간 파싱
+      async function fetchNaverKrLiveFundamentals(code, curPrice) {{
+        var fund = {{}};
+        try {{
+          var intJson = await fetchWithProxies("https://m.stock.naver.com/api/stock/" + encodeURIComponent(code) + "/integration", false);
+          if (intJson && Array.isArray(intJson.totalInfos)) {{
+            for (var i = 0; i < intJson.totalInfos.length; i++) {{
+              var item = intJson.totalInfos[i];
+              var cd = String(item.code || "").toUpperCase();
+              var k = String(item.key || "").toUpperCase();
+              var v = parseCleanNumber(item.value);
+              if (v === null) continue;
+              if (cd === "PER" || k === "PER") fund.per = v;
+              else if (cd === "PBR" || k === "PBR") fund.pbr = v;
+              else if (cd === "DIVIDENDYIELD" || k.indexOf("배당수익률") !== -1) {{
+                if (v >= 0 && v <= 20) fund.divYield = v;
+              }}
+            }}
+          }}
+        }} catch (e) {{}}
+
+        try {{
+          var mainHtml = await fetchWithProxies("https://finance.naver.com/item/main.naver?code=" + encodeURIComponent(code), true);
+          if (mainHtml) {{
+            var perM = mainHtml.match(/id="_per"[^>]*>([^<]+)</);
+            if (perM && fund.per == null) {{ var pv = parseCleanNumber(perM[1]); if (pv !== null) fund.per = pv; }}
+            var pbrM = mainHtml.match(/id="_pbr"[^>]*>([^<]+)</);
+            if (pbrM && fund.pbr == null) {{ var pbv = parseCleanNumber(pbrM[1]); if (pbv !== null) fund.pbr = pbv; }}
+            var dvrM = mainHtml.match(/id="_dvr"[^>]*>([^<]+)</);
+            if (dvrM && fund.divYield == null) {{ var dv = parseCleanNumber(dvrM[1]); if (dv !== null && dv >= 0 && dv <= 20) fund.divYield = dv; }}
+
+            // 기업실적분석 테이블에서 최근 연간/분기 매출액, 영업이익, ROE, 부채비율 추출
+            var copMatch = mainHtml.match(/class="section cop_analysis"[\s\S]*?<\/table>/);
+            if (copMatch) {{
+              var tbl = copMatch[0];
+              function extractRowNums(rowLabel) {{
+                var reRow = new RegExp(rowLabel + "[\\s\\S]*?<\\/tr>");
+                var rm = tbl.match(reRow);
+                if (!rm) return [];
+                var tds = rm[0].match(/<td[^>]*>[\s\S]*?<\/td>/g) || [];
+                var vals = [];
+                for (var t = 0; t < tds.length; t++) {{
+                  var numVal = parseCleanNumber(tds[t]);
+                  if (numVal !== null) vals.push(numVal);
+                }}
+                return vals;
+              }}
+              var revVals = extractRowNums("매출액");
+              if (revVals.length >= 2 && revVals[revVals.length - 2] > 0) {{
+                var lastRev = revVals[revVals.length - 1];
+                var prevRev = revVals[revVals.length - 2];
+                fund.revGrowth = Number((((lastRev - prevRev) / Math.abs(prevRev)) * 100).toFixed(2));
+                // 시가총액 추출 후 PSR 계산
+                var mcapM = mainHtml.match(/id="_market_sum"[^>]*>([\s\S]*?)<\/em>/);
+                if (mcapM && lastRev > 0) {{
+                  var mcapStr = mcapM[1].replace(/<[^>]+>/g, "").replace(/\s+/g, "");
+                  var mcapEok = 0;
+                  var joM = mcapStr.match(/([\d,]+)조/);
+                  var eokM = mcapStr.match(/조([\d,]+)/) || (!joM ? mcapStr.match(/([\d,]+)/) : null);
+                  if (joM) mcapEok += Number(joM[1].replace(/,/g, "")) * 10000;
+                  if (eokM) mcapEok += Number(eokM[1].replace(/,/g, ""));
+                  if (mcapEok > 0) fund.psr = Number((mcapEok / lastRev).toFixed(2));
+                }}
+              }}
+              var opVals = extractRowNums("영업이익");
+              if (opVals.length >= 2 && Math.abs(opVals[opVals.length - 2]) > 0) {{
+                var gOp = ((opVals[opVals.length - 1] - opVals[opVals.length - 2]) / Math.abs(opVals[opVals.length - 2])) * 100;
+                fund.epsGrowthQ = Number(Math.max(-99, Math.min(500, gOp)).toFixed(2));
+                fund.epsGrowthY = fund.epsGrowthQ;
+                fund.ocfTtm = opVals[opVals.length - 1] > 0 ? opVals[opVals.length - 1] : -100;
+              }}
+              var roeVals = extractRowNums("ROE");
+              if (roeVals.length >= 1) fund.roe = roeVals[roeVals.length - 1];
+              var debtVals = extractRowNums("부채비율");
+              if (debtVals.length >= 1) fund.debtRatio = debtVals[debtVals.length - 1];
+            }}
+          }}
+        }} catch (e) {{}}
+        return fund;
       }}
 
       async function fetchNaverKrBarsAndKrxPrice(code) {{
@@ -980,28 +1070,53 @@ full_html = f"""<!DOCTYPE html>
             }}
           }}
         }} catch (e) {{}}
-        return {{ bars: bars.length >= 15 ? bars : null, krxBasic: krxBasic }};
+
+        var liveFund = await fetchNaverKrLiveFundamentals(code, krxBasic ? krxBasic.price : 0);
+        return {{ bars: bars.length >= 15 ? bars : null, krxBasic: krxBasic, liveFund: liveFund }};
       }}
 
-      async function fetchYahooBarsViaCors(yfSymbol) {{
+      async function fetchYahooBarsAndFundViaCors(yfSymbol) {{
         var syms = [yfSymbol];
         if (yfSymbol.indexOf(".") !== -1 && !yfSymbol.endsWith(".KS") && !yfSymbol.endsWith(".KQ")) syms.push(yfSymbol.replace(/\./g, "-"));
+        var bars = null, liveFund = {{}};
         for (var s = 0; s < syms.length; s++) {{
           var json = await fetchWithProxies("https://query1.finance.yahoo.com/v8/finance/chart/" + encodeURIComponent(syms[s]) + "?range=4y&interval=1d", false);
           var result = json && json.chart && json.chart.result && json.chart.result[0];
           if (!result || !result.timestamp || !result.indicators || !result.indicators.quote) continue;
-          var ts = result.timestamp, q = result.indicators.quote[0], bars = [];
+          var ts = result.timestamp, q = result.indicators.quote[0], arr = [];
           for (var i = 0; i < ts.length; i++) {{
             if (q.close[i] == null || !isFinite(q.close[i])) continue;
-            bars.push({{
+            arr.push({{
               date: new Date(ts[i] * 1000).toISOString().slice(0, 10),
               open: Number((q.open[i] || q.close[i]).toFixed(2)), high: Number((q.high[i] || q.close[i]).toFixed(2)),
               low: Number((q.low[i] || q.close[i]).toFixed(2)), close: Number(q.close[i].toFixed(2)), volume: Number(q.volume[i] || 0)
             }});
           }}
-          if (bars.length >= 15) return bars;
+          if (arr.length >= 15) {{
+            bars = arr;
+            try {{
+              var qsJson = await fetchWithProxies("https://query1.finance.yahoo.com/v10/finance/quoteSummary/" + encodeURIComponent(syms[s]) + "?modules=defaultKeyStatistics,financialData,summaryDetail", false);
+              var qRes = qsJson && qsJson.quoteSummary && qsJson.quoteSummary.result && qsJson.quoteSummary.result[0];
+              if (qRes) {{
+                var sd = qRes.summaryDetail || {{}}, ks = qRes.defaultKeyStatistics || {{}}, fd = qRes.financialData || {{}};
+                if (sd.trailingPE && isNum(sd.trailingPE.raw)) liveFund.per = Number(sd.trailingPE.raw.toFixed(2));
+                else if (ks.forwardPE && isNum(ks.forwardPE.raw)) liveFund.per = Number(ks.forwardPE.raw.toFixed(2));
+                if (ks.priceToBook && isNum(ks.priceToBook.raw)) liveFund.pbr = Number(ks.priceToBook.raw.toFixed(2));
+                if (sd.priceToSalesTrailing12Months && isNum(sd.priceToSalesTrailing12Months.raw)) liveFund.psr = Number(sd.priceToSalesTrailing12Months.raw.toFixed(2));
+                if (fd.returnOnEquity && isNum(fd.returnOnEquity.raw)) liveFund.roe = Number((fd.returnOnEquity.raw * 100).toFixed(2));
+                if (fd.debtToEquity && isNum(fd.debtToEquity.raw)) liveFund.debtRatio = Number(fd.debtToEquity.raw.toFixed(2));
+                if (fd.revenueGrowth && isNum(fd.revenueGrowth.raw)) liveFund.revGrowth = Number((fd.revenueGrowth.raw * 100).toFixed(2));
+                if (fd.earningsGrowth && isNum(fd.earningsGrowth.raw)) {{ liveFund.epsGrowthQ = Number((fd.earningsGrowth.raw * 100).toFixed(2)); liveFund.epsGrowthY = liveFund.epsGrowthQ; }}
+                if (sd.dividendYield && isNum(sd.dividendYield.raw)) {{
+                  var dyRaw = sd.dividendYield.raw;
+                  liveFund.divYield = Number((dyRaw < 0.25 ? dyRaw * 100 : dyRaw).toFixed(2));
+                }}
+              }}
+            }} catch (e) {{}}
+            break;
+          }}
         }}
-        return null;
+        return {{ bars: bars, liveFund: liveFund }};
       }}
 
       async function searchRemoteTickerDirectory(query) {{
@@ -1039,7 +1154,8 @@ full_html = f"""<!DOCTYPE html>
         return results;
       }}
 
-      function buildStockFromBarsClientSide(mkt, tk, name, indices, bars, krxBasic) {{
+      function buildStockFromBarsClientSide(mkt, tk, name, indices, bars, krxBasic, liveFund) {{
+        var lf = liveFund || {{}};
         var closes = bars.map(function (b) {{ return b.close; }}), highs = bars.map(function (b) {{ return b.high; }}), vols = bars.map(function (b) {{ return b.volume; }});
         var n = closes.length, price = (krxBasic && krxBasic.price > 0) ? krxBasic.price : closes[n - 1], prev = n >= 2 ? closes[n - 2] : price;
         var chgPct = (krxBasic && isNum(krxBasic.chgPct)) ? krxBasic.chgPct : (prev > 0 ? ((price - prev) / prev) * 100 : 0);
@@ -1056,24 +1172,35 @@ full_html = f"""<!DOCTYPE html>
         var volSlice = vols.slice(Math.max(0, n - 21), Math.max(1, n - 1)), avgVol20 = volSlice.length ? (volSlice.reduce(function (a, b) {{ return a + b; }}, 0) / volSlice.length) : 1;
         var volRatio = avgVol20 > 0 ? (vols[n - 1] / avgVol20) : 1.0;
 
-        var per = 14.0, pbr = 1.4, psr = 1.3, roe = 16.0, debt = 42.0, epsQ = 22.0, epsY = 20.0, revG = 15.0, divY = 1.2, ocfTtm = 2000;
-        var eyVal = Number((100.0 / per).toFixed(2)), roicVal = Number((roe / (1.0 + debt / 220.0)).toFixed(2));
-        var pegy = Number((per / Math.max(Math.max(epsQ, epsY, revG) + divY, 1.0)).toFixed(2));
+        var per = isNum(lf.per) ? lf.per : 15.0;
+        var pbr = isNum(lf.pbr) ? lf.pbr : 1.5;
+        var psr = isNum(lf.psr) ? lf.psr : 1.3;
+        var roe = isNum(lf.roe) ? lf.roe : 14.0;
+        var debt = isNum(lf.debtRatio) ? lf.debtRatio : 45.0;
+        var epsQ = isNum(lf.epsGrowthQ) ? lf.epsGrowthQ : 20.0;
+        var epsY = isNum(lf.epsGrowthY) ? lf.epsGrowthY : epsQ;
+        var revG = isNum(lf.revGrowth) ? lf.revGrowth : 14.0;
+        var divY = (isNum(lf.divYield) && lf.divYield >= 0 && lf.divYield <= 20) ? lf.divYield : 1.0;
+        var ocfTtm = isNum(lf.ocfTtm) ? lf.ocfTtm : 2000;
 
-        var oPass = (epsQ >= 25) && ((revG >= 15) || (epsY >= 20)) && (roe >= 17) && (rsRating >= 80);
-        var stOneil = oPass ? "PASS" : (rsRating >= 72 ? "WARN" : "FAIL");
-        var lPass = (per > 0) && (pegy <= 1.0) && (debt <= 80);
-        var stLynch = lPass ? "PASS" : (pegy <= 1.3 ? "WARN" : "FAIL");
+        var eyVal = per > 0 ? Number((100.0 / per).toFixed(2)) : -5.0;
+        var roicVal = roe > 0 ? Number((roe / (1.0 + Math.max(debt, 0) / 220.0)).toFixed(2)) : roe;
+        var pegy = per > 0 ? Number((per / Math.max(Math.max(epsQ, epsY, revG) + divY, 1.0)).toFixed(2)) : 99.0;
+
+        var oPass = (epsQ >= 25) && ((revG >= 15) || (epsY >= 20)) && (roe >= 17) && (rsRating >= 80) && (ocfTtm > 0);
+        var stOneil = oPass ? "PASS" : ((epsQ >= 15 && roe >= 14 && rsRating >= 70) ? "WARN" : "FAIL");
+        var lPass = (per > 0) && (pegy > 0 && pegy <= 1.0) && (debt <= 80) && (ocfTtm > 0);
+        var stLynch = lPass ? "PASS" : ((per > 0 && pegy > 0 && pegy <= 1.3 && debt <= 90) ? "WARN" : "FAIL");
         var tChecks = [price > ma150, price > ma200, ma150 > ma200, ma200Slope > 0, ma50 > ma150, price > ma50, price >= low52 * 1.25, price >= high52 * 0.75];
         var trendScore = tChecks.filter(Boolean).length;
         var mPass = (trendScore >= 7) && (ma50 > ma150 && ma150 > ma200) && (ma200Slope > 0);
         var stMiner = mPass ? "PASS" : ((trendScore >= 5 && price > ma50) ? "WARN" : "FAIL");
-        var rPass = (-2.0 <= pivotGap && pivotGap <= 10.0) && (vol_ratio >= 1.5) && (price > ma50);
-        var stLiver = rPass ? "PASS" : ((-5.0 <= pivotGap && pivotGap <= 12.0 && vol_ratio >= 1.15) ? "WARN" : "FAIL");
-        var fPass = (psr <= 1.5) && (debt <= 80) && (ma200Gap >= -10.0);
-        var stFisher = fPass ? "PASS" : ((psr <= 2.2 && ma200Gap >= -15.0) ? "WARN" : "FAIL");
-        var gPass = (eyVal >= 8.0) && (roicVal >= 15.0) && (debt <= 80);
-        var stGreen = gPass ? "PASS" : ((eyVal >= 6.0 && roicVal >= 11.0) ? "WARN" : "FAIL");
+        var rPass = (-2.0 <= pivotGap && pivotGap <= 10.0) && (volRatio >= 1.5) && (price > ma50);
+        var stLiver = rPass ? "PASS" : ((-5.0 <= pivotGap && pivotGap <= 12.0 && volRatio >= 1.15) ? "WARN" : "FAIL");
+        var fPass = (psr > 0 && psr <= 1.5) && (debt <= 80) && (ocfTtm > 0) && (ma200Gap >= -10.0);
+        var stFisher = fPass ? "PASS" : ((psr > 0 && psr <= 2.2 && debt <= 85 && ocfTtm > 0 && ma200Gap >= -15.0) ? "WARN" : "FAIL");
+        var gPass = (eyVal >= 8.0) && (roicVal >= 15.0) && (debt <= 80) && (ocfTtm > 0);
+        var stGreen = gPass ? "PASS" : ((eyVal >= 6.0 && roicVal >= 11.0 && debt <= 90 && ocfTtm > 0) ? "WARN" : "FAIL");
 
         var statuses = {{ oneil: stOneil, lynch: stLynch, minervini: stMiner, livermore: stLiver, fisher: stFisher, greenblatt: stGreen }};
         var passCnt = Object.keys(statuses).filter(function (k) {{ return statuses[k] === "PASS"; }}).length;
@@ -1117,23 +1244,25 @@ full_html = f"""<!DOCTYPE html>
         var targetIndices = dirItem ? dirItem.indices : (isKr ? ["KOSPI"] : ["NASDAQ"]);
 
         var mainRoot = document.getElementById("main-root");
-        if (mainRoot) mainRoot.innerHTML = "<div class=\\"p-12 text-center fv-card rounded-2xl space-y-2\\"><div class=\\"text-sm fv-up font-bold\\">⏳ '" + esc(targetName) + " (" + esc(targetTk) + ")' " + (isKr ? "KRX 정규장" : "미국 시장") + " 일봉 및 5대 대가 정밀진단 중...</div><div class=\\"text-xs fv-text-muted\\">완료 즉시 리포트가 열립니다.</div></div>";
+        if (mainRoot) mainRoot.innerHTML = "<div class=\\"p-12 text-center fv-card rounded-2xl space-y-2\\"><div class=\\"text-sm fv-up font-bold\\">⏳ '" + esc(targetName) + " (" + esc(targetTk) + ")' " + (isKr ? "KRX 정규장 시세·재무제표" : "미국 시세·재무제표") + " 수집 및 5대 대가 정밀진단 중...</div><div class=\\"text-xs fv-text-muted\\">완료 즉시 리포트가 열립니다.</div></div>";
 
-        var bars = null, krxBasic = null;
+        var bars = null, krxBasic = null, liveFund = {{}};
         if (isKr && /^\d{{6}}$/.test(targetTk)) {{
           var navRes = await fetchNaverKrBarsAndKrxPrice(targetTk);
-          bars = navRes.bars; krxBasic = navRes.krxBasic;
+          bars = navRes.bars; krxBasic = navRes.krxBasic; liveFund = navRes.liveFund || {{}};
           if (!bars) {{
             var s1 = (targetIndices.indexOf("KOSDAQ") !== -1) ? ".KQ" : ".KS", s2 = s1 === ".KQ" ? ".KS" : ".KQ";
-            bars = await fetchYahooBarsViaCors(targetTk + s1) || await fetchYahooBarsViaCors(targetTk + s2);
+            var yh1 = await fetchYahooBarsAndFundViaCors(targetTk + s1);
+            bars = yh1.bars || (await fetchYahooBarsAndFundViaCors(targetTk + s2)).bars;
           }}
         }} else {{
-          bars = await fetchYahooBarsViaCors(targetTk);
+          var yhUs = await fetchYahooBarsAndFundViaCors(targetTk);
+          bars = yhUs.bars; liveFund = yhUs.liveFund || {{}};
         }}
 
         if (bars && bars.length >= 15) {{
           window.__MS_DATA__.BARS[targetTk.toUpperCase()] = bars;
-          var newRec = buildStockFromBarsClientSide(targetMkt, targetTk.toUpperCase(), targetName, targetIndices, bars, krxBasic);
+          var newRec = buildStockFromBarsClientSide(targetMkt, targetTk.toUpperCase(), targetName, targetIndices, bars, krxBasic, liveFund);
           state.stocksByMarket[targetMkt].unshift(newRec);
           state.market = targetMkt; state.selectedStock = newRec;
           renderMain(); if (state.ai.open) renderAiDrawer();
@@ -1143,7 +1272,7 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // 9개 투자지표 카드 호버 말풍선 (모든 카드 동일한 2줄 높이 고정)
+      // 9개 투자지표 카드 호버 말풍선
       // =========================================================
       function renderMetricCardWithTooltip(opts) {{
         var fitCls = opts.fitType === "GOOD" ? "fv-up" : (opts.fitType === "WARN" ? "fv-gold" : "fv-down");

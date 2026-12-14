@@ -27,18 +27,34 @@ try:
 except Exception:
     gemini_api_key = os.environ.get("GEMINI_API_KEY", "")
 
+# iframe 높이를 브라우저 화면 높이(100vh)에 정확히 고정하여 스크롤 없이 첫 화면에 AI 입력창이 보이도록 설정
 st.markdown("""
 <style>
     header[data-testid="stHeader"] { display: none !important; }
     footer { display: none !important; }
     #MainMenu { display: none !important; }
-    .stApp { background-color: #0B0F19; margin: 0; padding: 0; }
+    html, body, .stApp {
+        background-color: #0B0F19 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: 100vh !important;
+        overflow: hidden !important;
+    }
     .block-container {
         padding: 0 !important;
         margin: 0 !important;
         max-width: 100% !important;
+        height: 100vh !important;
+        overflow: hidden !important;
     }
-    iframe { border: none !important; display: block; }
+    div[data-testid="stHtml"], iframe {
+        border: none !important;
+        display: block !important;
+        width: 100% !important;
+        height: 100vh !important;
+        min-height: 100vh !important;
+        max-height: 100vh !important;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -65,7 +81,7 @@ def is_valid_kr_common_stock(code, name):
     return True
 
 # =========================================================
-# 3. 기본 검증 펀더멘털 맵 (지니언스 · 안랩 포함)
+# 3. 기본 검증 펀더멘털 맵
 # =========================================================
 VERIFIED_FUND_MAP = {
     "005850": (7.1, 0.83, 0.42, 12.1, 13.4, -108.8, -2.4, 9.1, 6.1, 3200),
@@ -91,8 +107,8 @@ VERIFIED_FUND_MAP = {
     "277810": (65.0, 11.20, 18.50, 17.5, 18.4, 58.0, 49.0, 42.0, 0.0, 210),
     "108490": (42.0, 5.40, 9.20, 13.8, 22.1, 45.0, 38.0, 31.5, 0.0, 150),
     "307950": (22.4, 2.75, 1.12, 14.6, 54.0, 28.0, 24.0, 17.8, 0.9, 2600),
-    "263860": (17.8, 2.60, 2.85, 18.4, 24.5, 36.0, 31.0, 21.4, 1.3, 180),   # 지니언스
-    "053800": (24.5, 2.35, 2.40, 11.2, 29.0, 12.0, 14.0, 9.5, 1.2, 340),    # 안랩
+    "263860": (17.8, 2.60, 2.85, 18.4, 24.5, 36.0, 31.0, 21.4, 1.3, 180),
+    "053800": (24.5, 2.35, 2.40, 11.2, 29.0, 12.0, 14.0, 9.5, 1.2, 340),
     "012750": (11.8, 1.28, 0.85, 12.4, 31.2, 12.5, 11.0, 8.4, 4.1, 3100),
     "030520": (10.6, 1.05, 1.25, 11.8, 36.8, 31.0, 26.0, 16.2, 3.2, 520),
     "207940": (48.0, 6.10, 14.20, 14.2, 46.5, 29.0, 25.0, 21.5, 0.0, 16000),
@@ -469,7 +485,7 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     return rec, bars
 
 # =========================================================
-# 6. 초기 핵심 유니버스 로드 (지니언스 · 안랩 포함)
+# 6. 초기 핵심 유니버스 로드
 # =========================================================
 INITIAL_KR = [
     ("012330.KS", "012330", "현대모비스", ["KOSPI"], "자동차부품"),
@@ -708,7 +724,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False)
 
 # =========================================================
-# 8. FitValue Investing + 우측 슬라이드 Gemini AI 애널리스트 패널
+# 8. FitValue Investing + 화면 높이 맞춤 Gemini AI 사이드바
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko" class="dark">
@@ -719,9 +735,17 @@ full_html = f"""<!DOCTYPE html>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
-    body {{ background-color: #0B0F19; color: #F1F5F9; font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif; }}
+    html, body {{
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #0B0F19;
+      color: #F1F5F9;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif;
+    }}
     .tabular-nums {{ font-variant-numeric: tabular-nums; }}
-    ::-webkit-scrollbar {{ width: 8px; height: 8px; }}
+    ::-webkit-scrollbar {{ width: 7px; height: 7px; }}
     ::-webkit-scrollbar-track {{ background: #0B0F19; }}
     ::-webkit-scrollbar-thumb {{ background: #1E293B; border-radius: 9999px; }}
   </style>
@@ -746,12 +770,13 @@ full_html = f"""<!DOCTYPE html>
     }};
   </script>
 </head>
-<body class="min-h-screen bg-[#0B0F19] text-slate-100 antialiased">
-  <header class="sticky top-0 z-40 bg-[#0B0F19]/95 backdrop-blur-md border-b border-[#1E293B]">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-3">
+<body class="h-screen flex flex-col bg-[#0B0F19] text-slate-100 antialiased overflow-hidden">
+  <!-- 상단 고정 헤더 -->
+  <header class="shrink-0 z-40 bg-[#0B0F19]/95 backdrop-blur-md border-b border-[#1E293B]">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 space-y-2.5">
       <div class="flex items-center justify-between gap-3">
         <button id="brand-home-btn" type="button" class="flex items-center gap-3 text-left group">
-          <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center font-extrabold text-emerald-400">FV</div>
+          <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center font-extrabold text-emerald-400">FV</div>
           <div>
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-base sm:text-lg font-extrabold tracking-tight text-white">FitValue <span class="text-emerald-400">Investing</span></span>
@@ -771,27 +796,29 @@ full_html = f"""<!DOCTYPE html>
       <div id="search-wrapper" class="relative">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
-            <input id="global-search-input" type="text" autocomplete="off" placeholder="전종목 자동완성 검색 (지니언스, 안랩, 현대모비스, 삼성전자, AMD, 엔비디아, NVDA...)" class="w-full px-4 py-2.5 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
+            <input id="global-search-input" type="text" autocomplete="off" placeholder="전종목 자동완성 검색 (지니언스, 안랩, 현대모비스, 삼성전자, AMD, 엔비디아, NVDA...)" class="w-full px-4 py-2 text-sm rounded-xl bg-[#131A2A] border border-[#1E293B] focus:border-emerald-500 outline-none text-slate-100 placeholder:text-slate-500" />
           </div>
-          <button id="search-submit-btn" type="button" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-[#0B0F19] transition-colors shrink-0">정밀진단</button>
+          <button id="search-submit-btn" type="button" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-500 hover:bg-emerald-400 text-[#0B0F19] transition-colors shrink-0">정밀진단</button>
         </div>
         <div id="search-dropdown" class="hidden absolute left-0 right-0 mt-1.5 bg-[#131A2A] border border-[#1E293B] rounded-xl shadow-2xl overflow-hidden z-50 max-h-80 overflow-y-auto"></div>
       </div>
     </div>
   </header>
 
-  <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5"></main>
+  <!-- 메인 스크롤 영역 (독립 스크롤) -->
+  <div class="flex-1 overflow-y-auto">
+    <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4"></main>
+    <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-5 mt-2 border-t border-[#1E293B]/70 text-[11px] text-slate-500 flex flex-col sm:flex-row justify-between gap-2">
+      <span>FitValue Investing · 코스피 · 코스닥 · 다우 · 나스닥 · S&amp;P 500 상장 보통주 AI 검증 &amp; Gemini 애널리스트</span>
+      <span>ETF · ETN · 우선주 · 스팩 · 리츠는 자동 제외되며 순수 보통주만 검색 및 분석됩니다.</span>
+    </footer>
+  </div>
 
   <!-- 백테스트 모달 -->
   <div id="backtest-modal-root" style="display:none;" class="hidden fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"></div>
 
-  <!-- 우측 슬라이드 Gemini AI 애널리스트 사이드바 -->
-  <div id="ai-drawer-root" style="display:none;" class="fixed inset-y-0 right-0 z-[110] w-full sm:w-[440px] bg-[#0F1624] border-l border-indigo-500/40 shadow-2xl flex flex-col"></div>
-
-  <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-6 mt-4 border-t border-[#1E293B]/70 text-[11px] text-slate-500 flex flex-col sm:flex-row justify-between gap-2">
-    <span>FitValue Investing · 코스피 · 코스닥 · 다우 · 나스닥 · S&amp;P 500 상장 보통주 AI 검증 &amp; Gemini 애널리스트</span>
-    <span>ETF · ETN · 우선주 · 스팩 · 리츠는 자동 제외되며 순수 보통주만 검색 및 분석됩니다.</span>
-  </footer>
+  <!-- 우측 슬라이드 Gemini AI 애널리스트 사이드바 (Manage app 위쪽까지 여백 확보로 클릭 방해 제로) -->
+  <div id="ai-drawer-root" style="display:none;" class="fixed top-0 right-0 bottom-0 z-[110] w-full sm:w-[440px] bg-[#0F1624] border-l border-indigo-500/40 shadow-2xl flex flex-col pb-12"></div>
 
   <script>
     (function () {{
@@ -883,7 +910,7 @@ full_html = f"""<!DOCTYPE html>
         var key = String(state.ai.apiKey || "").trim();
         if (!key) {{
           state.ai.messages.push({{ role: "user", text: q }});
-          state.ai.messages.push({{ role: "assistant", text: "⚠ Gemini API 키가 설정되지 않았습니다. 위 입력칸에 Google AI Studio API 키를 입력하거나 Streamlit Secrets에 GEMINI_API_KEY를 등록해 주세요." }});
+          state.ai.messages.push({{ role: "assistant", text: "⚠ Gemini API 키가 설정되지 않았습니다. 상단 입력칸에 API 키를 입력하거나 Streamlit Secrets에 GEMINI_API_KEY를 등록해 주세요." }});
           state.ai.input = "";
           renderAiDrawer();
           return;
@@ -939,20 +966,20 @@ full_html = f"""<!DOCTYPE html>
         }}
         root.style.display = "flex";
         var html = [];
-        html.push("<div class=\\"px-4 py-3.5 border-b border-[#1E293B] bg-[#131A2A] flex items-center justify-between\\">");
+        html.push("<div class=\\"px-4 py-3 border-b border-[#1E293B] bg-[#131A2A] flex items-center justify-between shrink-0\\">");
         html.push("  <div><div class=\\"text-sm font-extrabold text-white flex items-center gap-1.5\\">✨ Gemini AI 투자대가 애널리스트</div><div class=\\"text-[11px] text-indigo-300\\">" + (state.selectedStock ? ("현재 선택: " + esc(state.selectedStock.name) + " (" + esc(state.selectedStock.ticker) + ")") : "전체 스캔 종목 실시간 분석 연동 중") + "</div></div>");
         html.push("  <button type=\\"button\\" data-action=\\"close-ai-drawer\\" class=\\"px-2.5 py-1 rounded-lg text-xs font-bold bg-[#0B0F19] border border-[#1E293B] text-slate-300 hover:text-white\\">✕ 닫기</button>");
         html.push("</div>");
 
         if (!state.ai.apiKey) {{
-          html.push("<div class=\\"px-4 py-2.5 bg-amber-950/40 border-b border-amber-500/30 flex items-center gap-2\\">");
+          html.push("<div class=\\"px-4 py-2 bg-amber-950/40 border-b border-amber-500/30 flex items-center gap-2 shrink-0\\">");
           html.push("  <input type=\\"password\\" data-action=\\"ai-key-input\\" placeholder=\\"Gemini API Key 입력 후 저장\\" class=\\"flex-1 px-2.5 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] text-xs text-white outline-none\\" />");
           html.push("  <button type=\\"button\\" data-action=\\"save-ai-key\\" class=\\"px-3 py-1.5 rounded-lg bg-amber-500 text-[#0B0F19] text-xs font-extrabold\\">저장</button>");
           html.push("</div>");
         }}
 
         // 원클릭 추천 질문 칩
-        html.push("<div class=\\"px-4 py-2.5 border-b border-[#1E293B] bg-[#0B0F19]/60 flex flex-wrap gap-1.5\\">");
+        html.push("<div class=\\"px-3.5 py-2 border-b border-[#1E293B] bg-[#0B0F19]/60 flex flex-wrap gap-1.5 shrink-0\\">");
         var quickPrompts = [
           "지니언스는 선정됐는데 안랩은 왜 탈락했어?",
           "지니언스를 가장 좋아하는 대가와 전략은?",
@@ -967,30 +994,32 @@ full_html = f"""<!DOCTYPE html>
         }}
         html.push("</div>");
 
-        // 대화 메시지 영역
-        html.push("<div id=\\"ai-chat-scroll\\" class=\\"flex-1 p-4 overflow-y-auto space-y-3 text-xs leading-relaxed\\">");
+        // 대화 메시지 영역 (남은 높이를 유연하게 차지하며 내부 스크롤)
+        html.push("<div id=\\"ai-chat-scroll\\" class=\\"flex-1 p-3.5 overflow-y-auto space-y-2.5 text-xs leading-relaxed min-h-0\\">");
         for (var m = 0; m < state.ai.messages.length; m++) {{
           var msg = state.ai.messages[m];
           if (msg.role === "user") {{
-            html.push("  <div class=\\"flex justify-end\\"><div class=\\"max-w-[85%] bg-indigo-600 text-white px-3.5 py-2.5 rounded-2xl rounded-tr-sm font-medium\\">" + esc(msg.text) + "</div></div>");
+            html.push("  <div class=\\"flex justify-end\\"><div class=\\"max-w-[85%] bg-indigo-600 text-white px-3.5 py-2 rounded-2xl rounded-tr-sm font-medium\\">" + esc(msg.text) + "</div></div>");
           }} else {{
             html.push("  <div class=\\"flex justify-start\\"><div class=\\"max-w-[92%] bg-[#131A2A] border border-[#1E293B] text-slate-200 px-3.5 py-2.5 rounded-2xl rounded-tl-sm\\">" + formatAiMarkdown(msg.text) + "</div></div>");
           }}
         }}
         if (state.ai.loading) {{
-          html.push("  <div class=\\"flex justify-start\\"><div class=\\"bg-[#131A2A] border border-indigo-500/40 text-indigo-300 px-3.5 py-2.5 rounded-2xl font-bold\\">⏳ Gemini가 재무·차트·대가 기준을 비교 분석 중입니다...</div></div>");
+          html.push("  <div class=\\"flex justify-start\\"><div class=\\"bg-[#131A2A] border border-indigo-500/40 text-indigo-300 px-3.5 py-2 rounded-2xl font-bold\\">⏳ Gemini가 재무·차트·대가 기준을 비교 분석 중입니다...</div></div>");
         }}
         html.push("</div>");
 
-        // 하단 질문 입력바
-        html.push("<div class=\\"p-3 border-t border-[#1E293B] bg-[#131A2A] flex items-center gap-2\\">");
-        html.push("  <input id=\\"ai-chat-input\\" type=\\"text\\" value=\\"" + esc(state.ai.input) + "\\" placeholder=\\"종목 선정 이유나 대가별 적합도를 물어보세요...\\" class=\\"flex-1 px-3.5 py-2 rounded-xl bg-[#0B0F19] border border-[#1E293B] focus:border-indigo-400 text-xs text-white outline-none\\" />");
-        html.push("  <button type=\\"button\\" data-action=\\"ai-send-btn\\" class=\\"px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-extrabold shrink-0\\">질문</button>");
+        // 하단 질문 입력바 (Manage app 배지 위쪽에 안정적으로 위치)
+        html.push("<div class=\\"p-3 border-t border-[#1E293B] bg-[#131A2A] flex items-center gap-2 shrink-0\\">");
+        html.push("  <input id=\\"ai-chat-input\\" type=\\"text\\" value=\\"" + esc(state.ai.input) + "\\" placeholder=\\"여기에 질문을 입력하고 Enter를 누르세요...\\" class=\\"flex-1 px-3.5 py-2.5 rounded-xl bg-[#0B0F19] border border-indigo-500/40 focus:border-indigo-400 text-xs text-white outline-none\\" />");
+        html.push("  <button type=\\"button\\" data-action=\\"ai-send-btn\\" class=\\"px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-extrabold shrink-0\\">질문</button>");
         html.push("</div>");
 
         root.innerHTML = html.join("\\n");
         var sc = document.getElementById("ai-chat-scroll");
         if (sc) sc.scrollTop = sc.scrollHeight;
+        var inpEl = document.getElementById("ai-chat-input");
+        if (inpEl && !state.ai.loading) inpEl.focus();
       }}
 
       // =========================================================
@@ -1255,7 +1284,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("        <a href=\\"" + finExtUrl + "\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\" class=\\"px-2.5 py-1 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-[#1E293B] text-slate-300 font-bold\\">" + finExtLabel + "</a>");
         html.push("      </div>");
         html.push("    </div>");
-        html.push("    <div class=\\"w-full h-[440px] bg-[#0B0F19] relative\\">");
+        html.push("    <div class=\\"w-full h-[400px] bg-[#0B0F19] relative\\">");
         html.push("      <div class=\\"absolute top-2 left-3 z-10 flex gap-3 text-[11px] font-bold pointer-events-none\\"><span class=\\"text-yellow-400\\">━ 50일선</span><span class=\\"text-purple-400\\">━ 150일선</span><span class=\\"text-green-500\\">━ 200일선</span></div>");
         html.push("      <div id=\\"lw_chart_box\\" class=\\"w-full h-full flex items-center justify-center text-xs text-slate-400\\">일봉 차트 불러오는 중…</div>");
         html.push("    </div>");
@@ -1318,7 +1347,7 @@ full_html = f"""<!DOCTYPE html>
 
         var topPicks = indexScoped.filter(function(x) {{ return (x.passCount || 0) >= 3; }}).slice(0, 7);
         if (topPicks.length > 0) {{
-          html.push("<section class=\\"bg-[#131A2A] border border-[#1E293B] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2\\">");
+          html.push("<section class=\\"bg-[#131A2A] border border-[#1E293B] rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2\\">");
           html.push("  <div class=\\"flex flex-wrap items-center gap-2\\"><span class=\\"text-xs font-extrabold text-white\\">🔥 오늘의 3·4·5관왕 주도 포착:</span>");
           for (var tp = 0; tp < topPicks.length; tp++) {{
             html.push("    <button type=\\"button\\" data-action=\\"select-stock\\" data-id=\\"" + esc(topPicks[tp].id) + "\\" class=\\"px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/15 border border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/25\\">" + esc(topPicks[tp].name) + " (" + topPicks[tp].passCount + "/5)</button>");
@@ -1338,7 +1367,7 @@ full_html = f"""<!DOCTYPE html>
         var cCrown4 = indexScoped.filter(function (s) {{ return (s.passCount || 0) >= 4; }}).length;
         var cCrown5 = indexScoped.filter(function (s) {{ return (s.passCount || 0) >= 5; }}).length;
 
-        html.push("<section class=\\"bg-[#131A2A] border border-[#1E293B] rounded-2xl p-4 sm:p-5 space-y-4\\">");
+        html.push("<section class=\\"bg-[#131A2A] border border-[#1E293B] rounded-2xl p-4 space-y-3.5\\">");
         html.push("  <div class=\\"flex flex-wrap items-center justify-between gap-2\\">");
         html.push("    <div class=\\"flex flex-wrap items-center gap-2\\">");
         html.push("      <div class=\\"inline-flex p-1 rounded-xl bg-[#0B0F19] border border-[#1E293B]\\">");
@@ -1465,7 +1494,6 @@ full_html = f"""<!DOCTYPE html>
         renderMain();
       }}
 
-      // 실시간 자동완성 드롭다운
       function renderSearchDropdown(q) {{
         var dd = document.getElementById("search-dropdown");
         if (!dd) return;
@@ -1886,7 +1914,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("    </div>");
         html.push("  </div>");
 
-        html.push("  <div class=\\"p-5 space-y-4 max-h-[82vh] overflow-y-auto\\">");
+        html.push("  <div class=\\"p-5 space-y-4 max-h-[80vh] overflow-y-auto\\">");
         html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-4 space-y-3\\">");
         html.push("      <div class=\\"flex flex-wrap items-center justify-between gap-2\\">");
         html.push("        <div class=\\"inline-flex p-1 rounded-xl bg-[#0B0F19] border border-[#1E293B] text-xs\\">");
@@ -1952,7 +1980,7 @@ full_html = f"""<!DOCTYPE html>
           var selStat = res.masters[selSpec.id];
           html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl overflow-hidden\\">");
           html.push("      <div class=\\"px-4 py-2.5 border-b border-[#1E293B] flex items-center justify-between text-xs\\"><span class=\\"font-bold text-white\\">" + selSpec.name + " 상세 매매 내역 (총 " + selStat.trades.length + "건)</span><span class=\\"text-slate-400\\">진입 당시 계좌 평가금액 대비 실제 투입액 기준</span></div>");
-          html.push("      <div class=\\"overflow-x-auto max-h-60\\"><table class=\\"w-full text-left text-xs border-collapse\\"><thead class=\\"bg-[#0B0F19] text-slate-400 sticky top-0\\"><tr><th class=\\"px-3 py-2\\">종목</th><th class=\\"px-3 py-2\\">진입일</th><th class=\\"px-3 py-2\\">청산일</th><th class=\\"px-3 py-2 text-right\\">수익률</th><th class=\\"px-3 py-2\\">청산 사유</th></tr></thead><tbody class=\\"divide-y divide-[#1E293B]/60\\">");
+          html.push("      <div class=\\"overflow-x-auto max-h-52\\"><table class=\\"w-full text-left text-xs border-collapse\\"><thead class=\\"bg-[#0B0F19] text-slate-400 sticky top-0\\"><tr><th class=\\"px-3 py-2\\">종목</th><th class=\\"px-3 py-2\\">진입일</th><th class=\\"px-3 py-2\\">청산일</th><th class=\\"px-3 py-2 text-right\\">수익률</th><th class=\\"px-3 py-2\\">청산 사유</th></tr></thead><tbody class=\\"divide-y divide-[#1E293B]/60\\">");
           for (var ti = 0; ti < Math.min(selStat.trades.length, 40); ti++) {{
             var tr = selStat.trades[ti];
             var tCls = tr.rawRetPct >= 0 ? "text-emerald-400" : "text-rose-400";
@@ -2097,4 +2125,4 @@ full_html = f"""<!DOCTYPE html>
 </body>
 </html>"""
 
-components.html(full_html, height=1440, scrolling=True)
+components.html(full_html, height=900, scrolling=False)

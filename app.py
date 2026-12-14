@@ -921,7 +921,7 @@ full_html = f"""<!DOCTYPE html>
         state.ai.loading = true;
         renderAiDrawer();
 
-        var sysPrompt = "당신은 FitValue Investing 플랫폼의 수석 퀀트·가치투자 애널리스트입니다. 아래 제공된 실시간 스크리닝 데이터를 근거로, 각 투자대가(윌리엄 오닐, 피터 린치, 마크 미너비니, 제시 리버모어, 켄 피셔)의 기준에 비추어 왜 특정 종목이 통과(PASS) 또는 탈락(FAIL)/주의(WARN)했는지 구체적인 수치를 인용해 명확하고 알기 쉽게 설명하세요. 한국어로 답변하며 핵심 포인트는 불릿으로 정리하세요.\\n\\n" + buildLiveContextSummary();
+        var sysPrompt = "당신은 FitValue Investing 플랫폼의 수석 퀀트·가치투자 애널리스트입니다. 아래 제공된 실시간 스크리닝 데이터를 근거로, 각 투자대가(윌리엄 오닐, 피터 린치, 마크 미너비니, 제시 리버모어, 켄 피셔)의 기준에 비추어 왜 특정 종목이 통과(PASS) 또는 탈락(FAIL)/주의(WARN)했는지 구체적인 수치를 인용해 명확하고 알기 쉽게 설명하세요. 한국어로 답변하며 핵심 포인트는 불릿으로 정리하세요. 답변은 서론을 생략하고 핵심 종목과 수치 위주로 1,500자 이내로 간결하고 완결성 있게 작성하세요.\n\n" + buildLiveContextSummary();
 
         var fallbackModels = [
           "gemini-3.5-flash-lite",
@@ -942,7 +942,7 @@ full_html = f"""<!DOCTYPE html>
               body: JSON.stringify({{
                 systemInstruction: {{ parts: [{{ text: sysPrompt }}] }},
                 contents: [{{ role: "user", parts: [{{ text: q }}] }}],
-                generationConfig: {{ temperature: 0.35, maxOutputTokens: 1200 }}
+                generationConfig: {{ temperature: 0.35, maxOutputTokens: 8192, thinkingConfig: {{ thinkingBudget: 512 }} }}
               }})
             }});
             var data = await res.json();

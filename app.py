@@ -80,7 +80,7 @@ def is_valid_kr_common_stock(code, name):
     return True
 
 # =========================================================
-# 3. 기본 검증 펀더멘털 맵 (주요 종목 정밀 보정용)
+# 3. 기본 검증 펀더멘털 맵
 # =========================================================
 VERIFIED_FUND_MAP = {
     "005850": (7.1, 0.83, 0.42, 12.1, 13.4, -108.8, -2.4, 9.1, 6.1, 3200),
@@ -123,7 +123,7 @@ VERIFIED_FUND_MAP = {
     "138040": (8.1, 1.45, 1.32, 21.5, 79.0, 21.0, 19.5, 14.0, 4.9, 24000),
     "033780": (11.5, 1.32, 1.95, 13.4, 34.2, 15.8, 14.2, 11.2, 5.1, 12500),
     "003230": (16.8, 4.85, 2.95, 32.1, 41.0, 82.0, 74.0, 44.5, 0.8, 3900),
-    "NVDA": (13.7, 22.4, 14.20, 85.2, 22.4, 107.7, 98.0, 103.2, 0.61, 64000),
+    "NVDA": (13.7, 22.4, 14.20, 85.2, 22.4, 107.7, 98.0, 103.2, 0.03, 64000),
     "GLW": (19.5, 3.80, 2.65, 18.2, 64.0, 32.0, 28.0, 16.5, 2.1, 2400),
     "AMD": (24.5, 3.85, 7.40, 18.5, 12.4, 48.0, 42.0, 26.5, 0.0, 3400),
     "TSM": (19.8, 6.40, 8.90, 29.5, 28.0, 52.0, 46.0, 36.0, 1.4, 48000),
@@ -209,7 +209,7 @@ BUILTIN_KR_MASTER = [
 ]
 
 # =========================================================
-# 5. 미국(다우·나스닥·S&P 500) 영문 + 한글 통합 마스터 (GLW 코닝 등 포함)
+# 5. 미국(다우·나스닥·S&P 500) 영문 + 한글 통합 마스터
 # =========================================================
 US_KO_NAMES = {
     "NVDA": "엔비디아", "AMD": "에이엠디", "TSM": "티에스엠씨", "GLW": "코닝",
@@ -432,7 +432,7 @@ def get_global_common_directory():
     return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 7. 실시간 시세 & 재무 데이터 수집 + 5대 대가 판정 엔진
+# 7. 실시간 시세 & 재무 데이터 수집 (배당률 100% 초과 왜곡 정규화 포함)
 # =========================================================
 def fetch_naver_kr_realtime(code):
     try:
@@ -457,6 +457,29 @@ def fetch_naver_kr_realtime(code):
         pass
     return None
 
+def normalize_dividend_yield(info):
+    """yfinance가 dividendYield를 이미 % 단위(예: 1.1 = 1.1%) 또는 소수(0.011)로 혼용 반환하는 문제 정규화"""
+    try:
+        cur_px = info.get("currentPrice") or info.get("regularMarketPrice") or info.get("previousClose")
+        div_rate = info.get("dividendRate") or info.get("trailingAnnualDividendRate")
+        if cur_px and div_rate and float(cur_px) > 0 and float(div_rate) >= 0:
+            calc_dy = (float(div_rate) / float(cur_px)) * 100.0
+            if 0.0 <= calc_dy <= 20.0:
+                return round(calc_dy, 2)
+        raw_dy = info.get("dividendYield")
+        if raw_dy is not None:
+            v = float(raw_dy)
+            if v < 0:
+                return 0.0
+            # 0.25 미만이면 소수(0.025 -> 2.5%), 0.25 이상이면 이미 백분율(1.10 -> 1.10%)로 간주
+            dy_pct = v * 100.0 if v < 0.25 else v
+            if dy_pct > 20.0:
+                dy_pct = dy_pct / 100.0
+            return round(min(max(dy_pct, 0.0), 20.0), 2)
+    except Exception:
+        pass
+    return None
+
 def fetch_yf_live_fundamentals(yf_ticker):
     try:
         info = yf.Ticker(yf_ticker).info or {}
@@ -469,7 +492,7 @@ def fetch_yf_live_fundamentals(yf_ticker):
         dte = info.get("debtToEquity")
         eg = info.get("earningsQuarterlyGrowth") or info.get("earningsGrowth")
         rg = info.get("revenueGrowth")
-        dy = info.get("dividendYield")
+        dy_clean = normalize_dividend_yield(info)
         ocf = info.get("operatingCashflow")
         return {
             "per": float(per) if per is not None else None,
@@ -479,7 +502,7 @@ def fetch_yf_live_fundamentals(yf_ticker):
             "debt": float(dte) if dte is not None else None,
             "eps_g": float(eg) * 100.0 if eg is not None else None,
             "rev_g": float(rg) * 100.0 if rg is not None else None,
-            "div_y": float(dy) * 100.0 if dy is not None else None,
+            "div_y": dy_clean,
             "ocf": float(ocf) if ocf is not None else None,
             "name": info.get("shortName") or info.get("longName"),
             "exchange": info.get("exchange"),
@@ -546,6 +569,8 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     eps_y = live_fund.get("eps_g") if live_fund.get("eps_g") is not None else fb[6]
     rev_g = live_fund.get("rev_g") if live_fund.get("rev_g") is not None else fb[7]
     div_y = live_fund.get("div_y") if live_fund.get("div_y") is not None else fb[8]
+    if div_y is None or div_y < 0 or div_y > 20.0:
+        div_y = fb[8]
     ocf_ttm = live_fund.get("ocf") if live_fund.get("ocf") is not None else fb[9]
 
     growth_base = max(eps_q, eps_y, rev_g)
@@ -635,7 +660,7 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     return rec, bars
 
 # =========================================================
-# 8. 초기 배치 선로드 확장 (150+개 핵심 종목: 제일제당·GLW 등 즉시 오픈)
+# 8. 초기 배치 선로드 확장 (130+개 핵심 종목)
 # =========================================================
 INITIAL_KR = [
     ("097950.KS", "097950", "CJ제일제당", ["KOSPI"], "음식료"),
@@ -849,7 +874,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False)
 
 # =========================================================
-# 9. FitValue Investing 프론트엔드 (iframe URL 이동 제거 + 실시간 직통 조회)
+# 9. FitValue Investing 프론트엔드 (지표 말풍선 툴팁 + 배당률 정규화)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko" class="dark">
@@ -917,7 +942,7 @@ full_html = f"""<!DOCTYPE html>
           <button id="reload-btn" type="button" class="p-2 rounded-xl bg-[#131A2A] hover:bg-slate-800 border border-[#1E293B] text-slate-300 hover:text-emerald-300 transition-colors" title="홈으로">↻</button>
         </div>
       </div>
-      <!-- 통합 검색창 + 한 글자 즉시 자동완성 드롭다운 -->
+      <!-- 통합 검색창 -->
       <div id="search-wrapper" class="relative">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
@@ -1012,7 +1037,148 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // 선로드 외 미등록 전종목 실시간 직통 조회 엔진 (멈춤 현상 원천 차단)
+      // 9개 투자지표 카드 호버 말풍선(Tooltip) 생성기
+      // =========================================================
+      function renderMetricCardWithTooltip(opts) {{
+        var fitCls = opts.fitType === "GOOD"
+          ? "text-emerald-300"
+          : (opts.fitType === "WARN" ? "text-amber-300" : "text-rose-300");
+        var html = [];
+        html.push("<div class=\\"group relative bg-[#131A2A] hover:bg-[#182236] border border-[#1E293B] hover:border-indigo-400/60 rounded-xl p-3 cursor-help transition-colors\\">");
+        html.push("  <div class=\\"flex items-center justify-between gap-1\\"><span class=\\"text-[10px] " + (opts.titleCls || "text-slate-400") + "\\">" + esc(opts.title) + "</span><span class=\\"text-[10px] text-slate-500 group-hover:text-indigo-300\\">ⓘ</span></div>");
+        html.push("  <div class=\\"font-bold mt-0.5 truncate " + (opts.valCls || "text-white") + "\\">" + esc(opts.displayVal) + "</div>");
+        // 커서를 올리면 나타나는 해석 말풍선
+        html.push("  <div class=\\"hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-2 w-60 p-3 rounded-xl bg-[#090D16] border border-indigo-400/70 shadow-2xl z-[80] text-[11px] leading-relaxed pointer-events-none whitespace-normal\\">");
+        html.push("    <div class=\\"font-extrabold text-white border-b border-slate-800 pb-1 mb-1.5\\">" + esc(opts.tipHeader) + "</div>");
+        html.push("    <div class=\\"text-slate-300\\">• " + esc(opts.tipCompare) + "</div>");
+        html.push("    <div class=\\"mt-1 font-extrabold " + fitCls + "\\">" + esc(opts.tipVerdict) + "</div>");
+        html.push("  </div>");
+        html.push("</div>");
+        return html.join("");
+      }}
+
+      function buildMetricCardsHtml(stock) {{
+        var cards = [];
+
+        // 1. PER / PBR
+        var perValid = stock.per > 0;
+        var perGood = perValid && stock.per <= 20;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "PER / PBR",
+          displayVal: (perValid ? stock.per.toFixed(1) : "N/A") + " / " + stock.pbr.toFixed(2),
+          tipHeader: "PER " + (perValid ? stock.per.toFixed(1) + "배" : "적자") + " · PBR " + stock.pbr.toFixed(2) + "배",
+          tipCompare: perValid ? ("가치주 기준(PER ≤20배) 대비 " + (stock.per <= 20 ? "낮음 (저평가)" : "높음 (성장프리미엄 반영)")) : "순이익 적자로 PER 산출 불가",
+          fitType: perGood ? "GOOD" : (perValid ? "WARN" : "BAD"),
+          tipVerdict: perGood ? "● 밸류에이션 매력 높음 (투자 적합)" : (perValid ? "▲ 고성장주 여부 병행 확인 필요" : "✕ 적자 기업 (피터 린치 부적합)")
+        }}));
+
+        // 2. PSR (피셔)
+        var psrValid = stock.psr > 0;
+        var psrGood = psrValid && stock.psr <= 1.5;
+        var psrWarn = psrValid && stock.psr <= 2.2;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "PSR (피셔)",
+          titleCls: "text-purple-300 font-bold",
+          valCls: "text-purple-200",
+          displayVal: psrValid ? (stock.psr.toFixed(2) + "배") : "N/A",
+          tipHeader: "PSR (피셔) : " + (psrValid ? stock.psr.toFixed(2) + "배" : "N/A"),
+          tipCompare: psrValid ? ("켄 피셔 기준(≤1.5배) 대비 " + (psrGood ? "낮음 (저평가 구간)" : "높음 (" + (stock.psr - 1.5).toFixed(2) + "배 초과)")) : "매출 데이터 부족",
+          fitType: psrGood ? "GOOD" : (psrWarn ? "WARN" : "BAD"),
+          tipVerdict: psrGood ? "● 켄 피셔 슈퍼스톡 기준 적합" : (psrWarn ? "▲ 주의 구간 (2.2배 이하)" : "✕ 켄 피셔 기준 부적합")
+        }}));
+
+        // 3. PEGY / 배당
+        var pegyValid = stock.pegy > 0 && stock.pegy < 50;
+        var pegyGood = pegyValid && stock.pegy <= 1.0;
+        var pegyWarn = pegyValid && stock.pegy <= 1.3;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "PEGY / 배당",
+          displayVal: (pegyValid ? stock.pegy.toFixed(2) : "N/A") + " / " + fmtPct(stock.divYield, false),
+          tipHeader: "PEGY " + (pegyValid ? stock.pegy.toFixed(2) : "N/A") + " · 배당 " + fmtPct(stock.divYield, false),
+          tipCompare: pegyValid ? ("피터 린치 기준(≤1.0) 대비 " + (pegyGood ? "낮음 (성장+배당 대비 저평가)" : "높음 (" + (stock.pegy - 1.0).toFixed(2) + " 초과)")) : "이익성장률 또는 PER 미달",
+          fitType: pegyGood ? "GOOD" : (pegyWarn ? "WARN" : "BAD"),
+          tipVerdict: pegyGood ? "● 피터 린치 GARP 기준 적합" : (pegyWarn ? "▲ 주의 구간 (1.3 이하)" : "✕ 피터 린치 기준 부적합")
+        }}));
+
+        // 4. ROE / 부채비율
+        var roeGood = stock.roe >= 17 && stock.debtRatio <= 80;
+        var roeWarn = stock.roe >= 12 && stock.debtRatio <= 100;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "ROE / 부채비율",
+          displayVal: fmtPct(stock.roe, false) + " / " + fmtPct(stock.debtRatio, false),
+          tipHeader: "ROE " + fmtPct(stock.roe, false) + " · 부채비율 " + fmtPct(stock.debtRatio, false),
+          tipCompare: "오닐 ROE 기준(≥17%) " + (stock.roe >= 17 ? "충족" : "미달") + " · 부채 기준(≤80%) " + (stock.debtRatio <= 80 ? "안정" : "높음"),
+          fitType: roeGood ? "GOOD" : (roeWarn ? "WARN" : "BAD"),
+          tipVerdict: roeGood ? "● 수익성·재무안정성 모두 적합" : (roeWarn ? "▲ 수익성 또는 부채 일부 보완 필요" : "✕ 자본효율·재무건전성 부적합")
+        }}));
+
+        // 5. RS 상대강도
+        var rsGood = stock.rsRating >= 80;
+        var rsWarn = stock.rsRating >= 70;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "RS 상대강도",
+          valCls: rsGood ? "text-emerald-300" : "text-slate-200",
+          displayVal: Math.round(stock.rsRating) + "점",
+          tipHeader: "RS 상대강도 : " + Math.round(stock.rsRating) + "점 / 99점",
+          tipCompare: "오닐 주도주 기준(≥80점) 대비 " + (rsGood ? "높음 (시장 상위 20% 주도주)" : "낮음 (" + (80 - Math.round(stock.rsRating)) + "점 부족)"),
+          fitType: rsGood ? "GOOD" : (rsWarn ? "WARN" : "BAD"),
+          tipVerdict: rsGood ? "● 윌리엄 오닐 모멘텀 기준 적합" : (rsWarn ? "▲ 모멘텀 회복 관찰 구간" : "✕ 시장 대비 상대 약세 (부적합)")
+        }}));
+
+        // 6. 50일선
+        var above50 = stock.price > stock.ma50;
+        var gap50 = stock.ma50 > 0 ? ((stock.price - stock.ma50) / stock.ma50 * 100) : 0;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "50일선",
+          displayVal: fmtPrice(stock.ma50, stock.market),
+          tipHeader: "50일 이평선 : " + fmtPrice(stock.ma50, stock.market),
+          tipCompare: "현재가 대비 " + fmtPct(gap50, true) + " (" + (above50 ? "50일선 위 지지" : "50일선 하회") + ")",
+          fitType: above50 ? "GOOD" : "BAD",
+          tipVerdict: above50 ? "● 중기 추세 양호 (리버모어·미너비니 적합)" : "✕ 중기 추세 이탈 (관망 권장)"
+        }}));
+
+        // 7. 150일선
+        var above150 = stock.price > stock.ma150 && stock.ma50 > stock.ma150;
+        var gap150 = stock.ma150 > 0 ? ((stock.price - stock.ma150) / stock.ma150 * 100) : 0;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "150일선",
+          displayVal: fmtPrice(stock.ma150, stock.market),
+          tipHeader: "150일 이평선 : " + fmtPrice(stock.ma150, stock.market),
+          tipCompare: "현재가 대비 " + fmtPct(gap150, true) + " · 50일선>150일선 " + (stock.ma50 > stock.ma150 ? "정배열" : "역배열"),
+          fitType: above150 ? "GOOD" : "BAD",
+          tipVerdict: above150 ? "● 미너비니 2단계 상승 추세 적합" : "✕ 중장기 이평선 정배열 미충족"
+        }}));
+
+        // 8. 200일선
+        var above200 = stock.price > stock.ma200 && stock.ma200Slope > 0;
+        var warn200 = stock.ma200GapPct >= -10.0;
+        cards.push(renderMetricCardWithTooltip({{
+          title: "200일선",
+          displayVal: fmtPrice(stock.ma200, stock.market),
+          tipHeader: "200일 이평선 : " + fmtPrice(stock.ma200, stock.market),
+          tipCompare: "200일선 괴리 " + fmtPct(stock.ma200GapPct, true) + " · 기울기 " + (stock.ma200Slope > 0 ? "우상향(상승)" : "하락"),
+          fitType: above200 ? "GOOD" : (warn200 ? "WARN" : "BAD"),
+          tipVerdict: above200 ? "● 장기 상승 추세 확인 (투자 적합)" : (warn200 ? "▲ 켄 피셔 하방 허용치(≥-10%) 이내" : "✕ 장기 하락 추세 구간 (부적합)")
+        }}));
+
+        // 9. 52주 고 / 저
+        var fromHighPct = stock.high52w > 0 ? ((stock.price - stock.high52w) / stock.high52w * 100) : 0;
+        var fromLowPct = stock.low52w > 0 ? ((stock.price - stock.low52w) / stock.low52w * 100) : 0;
+        var highGood = (stock.price >= stock.high52w * 0.75) && (stock.price >= stock.low52w * 1.25);
+        cards.push(renderMetricCardWithTooltip({{
+          title: "52주 고 / 저",
+          displayVal: fmtPrice(stock.high52w, stock.market) + " / " + fmtPrice(stock.low52w, stock.market),
+          tipHeader: "52주 고점 대비 " + fmtPct(fromHighPct, false) + " / 저점 대비 +" + fromLowPct.toFixed(1) + "%",
+          tipCompare: "미너비니 기준(고점 -25% 이내 & 저점 +25% 이상) " + (highGood ? "충족" : "미충족"),
+          fitType: highGood ? "GOOD" : "BAD",
+          tipVerdict: highGood ? "● 신고가 영역 매물 소화 양호 (적합)" : "✕ 고점 대비 낙폭 과다 또는 바닥권 (부적합)"
+        }}));
+
+        return cards.join("\\n");
+      }}
+
+      // =========================================================
+      // 선로드 외 미등록 전종목 실시간 직통 조회 엔진
       // =========================================================
       function buildStockFromBarsClientSide(mkt, tk, name, indices, bars) {{
         var closes = bars.map(function (b) {{ return b.close; }});
@@ -1153,7 +1319,6 @@ full_html = f"""<!DOCTYPE html>
         var up = q.toUpperCase();
         var loadedAll = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
 
-        // 1) 선로드 목록에서 즉시 매칭 (0.1초 오픈)
         var hit = loadedAll.find(function (x) {{
           return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up;
         }});
@@ -1165,7 +1330,6 @@ full_html = f"""<!DOCTYPE html>
           return;
         }}
 
-        // 2) 디렉토리에서 종목 정보 확인
         var dirList = window.__MS_DATA__.DIR || [];
         var dirItem = dirList.find(function (x) {{
           return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up || String(x.searchKeys || "").indexOf(up) !== -1;
@@ -1182,7 +1346,6 @@ full_html = f"""<!DOCTYPE html>
           mainRoot.innerHTML = "<div class=\\"p-12 text-center bg-[#131A2A] border border-emerald-500/40 rounded-2xl space-y-2\\"><div class=\\"text-sm text-emerald-300 font-bold\\">⏳ '" + esc(targetName) + " (" + esc(targetTk) + ")' 실시간 일봉 및 5대 투자대가 검증 데이터를 불러오는 중...</div><div class=\\"text-xs text-slate-400\\">최대 5~6초 소요되며 완료 즉시 리포트가 열립니다.</div></div>";
         }}
 
-        // 3) 브라우저에서 직접 Yahoo Finance 4년 일봉 데이터 조회 (iframe 새로고침 없음!)
         var bars = null;
         if (isKr && /^\d{{6}}$/.test(targetTk)) {{
           var firstSuffix = (targetIndices.indexOf("KOSDAQ") !== -1) ? ".KQ" : ".KS";
@@ -1232,7 +1395,7 @@ full_html = f"""<!DOCTYPE html>
         lines.push("[시스템 기준] 1.윌리엄 오닐(EPS≥25%, 매출≥15% 또는 EPS≥20%, ROE≥17%, RS≥80, OCF>0) | 2.피터 린치(PER>0, PEGY≤1.0, 부채비율≤80%, OCF>0) | 3.마크 미너비니(트렌드8원칙≥7, 50>150>200 정배열, 200일선 상승, VCP 변동성 축소) | 4.제시 리버모어(피벗괴리 -2~+10%, 거래량≥1.5x, 50일선↑) | 5.켄 피셔(PSR≤1.5배, 200일선괴리≥-10%, 부채비율≤80%, OCF>0)");
         if (state.selectedStock) {{
           var s = state.selectedStock;
-          lines.push("[현재 사용자가 정밀진단 중인 종목] " + s.name + "(" + s.ticker + ", " + s.market + "): 현재가=" + s.price + ", 등락=" + s.changePct + "%, 관왕=" + s.passCount + "/5, 상태=" + JSON.stringify(s.statuses) + ", PER=" + s.per + ", PBR=" + s.pbr + ", PSR=" + s.psr + ", PEGY=" + s.pegy + ", ROE=" + s.roe + "%, 부채비율=" + s.debtRatio + "%, 분기EPS성장=" + s.epsGrowthQ + "%, 연간EPS성장=" + s.epsGrowthY + "%, 매출성장=" + s.revGrowth + "%, RS=" + s.rsRating + ", 피벗괴리=" + s.pivotGapPct + "%, 거래량배수=" + s.volRatio + "x, 50일선=" + s.ma50 + ", 150일선=" + s.ma150 + ", 200일선=" + s.ma200);
+          lines.push("[현재 사용자가 정밀진단 중인 종목] " + s.name + "(" + s.ticker + ", " + s.market + "): 현재가=" + s.price + ", 등락=" + s.changePct + "%, 관왕=" + s.passCount + "/5, 상태=" + JSON.stringify(s.statuses) + ", PER=" + s.per + ", PBR=" + s.pbr + ", PSR=" + s.psr + ", PEGY=" + s.pegy + ", 배당=" + s.divYield + "%, ROE=" + s.roe + "%, 부채비율=" + s.debtRatio + "%, 분기EPS성장=" + s.epsGrowthQ + "%, 연간EPS성장=" + s.epsGrowthY + "%, 매출성장=" + s.revGrowth + "%, RS=" + s.rsRating + ", 피벗괴리=" + s.pivotGapPct + "%, 거래량배수=" + s.volRatio + "x, 50일선=" + s.ma50 + ", 150일선=" + s.ma150 + ", 200일선=" + s.ma200);
         }}
         lines.push("[전체 스캔 종목 데이터 요약]");
         for (var i = 0; i < all.length; i++) {{
@@ -1629,7 +1792,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-amber-300\\">" + esc(stock.session || "LIVE") + "</span>");
         html.push("      </div>");
         html.push("      <h2 class=\\"text-xl sm:text-2xl font-extrabold text-white\\">" + esc(stock.name) + "</h2>");
-        html.push("      <p class=\\"text-xs text-slate-400\\">" + esc(stock.indices.join(" · ")) + " · " + esc(stock.sector || "보통주") + " · 기준 " + esc(stock.fetchedAt || "") + "</p>");
+        html.push("      <p class=\\"text-xs text-slate-400\\">" + esc(stock.indices.join(" · ")) + " · " + esc(stock.sector || "보통주") + " · 기준 " + esc(stock.fetchedAt || "") + " <span class=\\"text-indigo-300 ml-1\\">(아래 각 지표에 마우스를 올리면 기준 대비 해석 말풍선이 표시됩니다)</span></p>");
         html.push("    </div>");
         html.push("    <div class=\\"flex items-center gap-3\\">");
         html.push("      <div class=\\"text-right tabular-nums mr-1\\">");
@@ -1641,16 +1804,9 @@ full_html = f"""<!DOCTYPE html>
         html.push("    </div>");
         html.push("  </div>");
 
-        html.push("  <div class=\\"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs tabular-nums\\">");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">PER / PBR</div><div class=\\"font-bold text-white mt-0.5\\">" + (stock.per > 0 ? stock.per.toFixed(1) : "N/A") + " / " + stock.pbr.toFixed(2) + "</div></div>");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-purple-300 font-bold\\">PSR (피셔)</div><div class=\\"font-bold text-purple-200 mt-0.5\\">" + stock.psr.toFixed(2) + "배</div></div>");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">PEGY / 배당</div><div class=\\"font-bold text-white mt-0.5\\">" + (stock.pegy < 50 ? stock.pegy.toFixed(2) : "N/A") + " / " + fmtPct(stock.divYield, false) + "</div></div>");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">ROE / 부채비율</div><div class=\\"font-bold text-white mt-0.5\\">" + fmtPct(stock.roe, false) + " / " + fmtPct(stock.debtRatio, false) + "</div></div>");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">RS 상대강도</div><div class=\\"font-bold text-emerald-300 mt-0.5\\">" + Math.round(stock.rsRating) + "점</div></div>");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">50일선</div><div class=\\"font-bold text-white mt-0.5\\">" + fmtPrice(stock.ma50, stock.market) + "</div></div>");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">150일선</div><div class=\\"font-bold text-white mt-0.5\\">" + fmtPrice(stock.ma150, stock.market) + "</div></div>");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">200일선</div><div class=\\"font-bold text-white mt-0.5\\">" + fmtPrice(stock.ma200, stock.market) + "</div></div>");
-        html.push("    <div class=\\"bg-[#131A2A] border border-[#1E293B] rounded-xl p-3\\"><div class=\\"text-[10px] text-slate-400\\">52주 고 / 저</div><div class=\\"font-bold text-white mt-0.5 truncate\\">" + fmtPrice(stock.high52w, stock.market) + " / " + fmtPrice(stock.low52w, stock.market) + "</div></div>");
+        // 9개 핵심 지표 카드 (마우스 오버 말풍선 포함)
+        html.push("  <div class=\\"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs tabular-nums overflow-visible\\">");
+        html.push(buildMetricCardsHtml(stock));
         html.push("  </div>");
 
         html.push("  <section class=\\"bg-[#131A2A] border border-[#1E293B] rounded-2xl overflow-hidden\\">");
@@ -1871,24 +2027,17 @@ full_html = f"""<!DOCTYPE html>
         renderMain();
       }}
 
-      // 한 글자 즉시 자동완성
       function renderSearchDropdown(q) {{
         var dd = document.getElementById("search-dropdown");
         if (!dd) return;
         var rawQ = String(q || "").trim();
         var query = rawQ.toUpperCase();
-        if (!query) {{
-          dd.classList.add("hidden");
-          dd.innerHTML = "";
-          return;
-        }}
+        if (!query) {{ dd.classList.add("hidden"); dd.innerHTML = ""; return; }}
 
         var dirList = window.__MS_DATA__.DIR || [];
         var loadedAll = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
         var loadedMap = {{}};
-        for (var i = 0; i < loadedAll.length; i++) {{
-          loadedMap[loadedAll[i].ticker.toUpperCase()] = loadedAll[i];
-        }}
+        for (var i = 0; i < loadedAll.length; i++) loadedMap[loadedAll[i].ticker.toUpperCase()] = loadedAll[i];
 
         var prefixHits = [], containsHits = [];
         for (var d = 0; d < dirList.length; d++) {{
@@ -1897,11 +2046,8 @@ full_html = f"""<!DOCTYPE html>
           var nmUp = String(item.name || "").toUpperCase();
           var keysUp = String(item.searchKeys || (tkUp + " " + nmUp)).toUpperCase();
 
-          if (tkUp.indexOf(query) === 0 || nmUp.indexOf(query) === 0) {{
-            prefixHits.push(item);
-          }} else if (keysUp.indexOf(query) !== -1) {{
-            containsHits.push(item);
-          }}
+          if (tkUp.indexOf(query) === 0 || nmUp.indexOf(query) === 0) prefixHits.push(item);
+          else if (keysUp.indexOf(query) !== -1) containsHits.push(item);
         }}
 
         var merged = prefixHits.concat(containsHits).slice(0, 15);

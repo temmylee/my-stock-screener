@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import numpy as np
@@ -40,7 +41,7 @@ st.markdown("""
         overflow: hidden !important;
     }
     .block-container {
-        padding: 0 !important;
+        padding: 4px 8px 0 !important;
         margin: 0 !important;
         max-width: 100% !important;
         height: 100vh !important;
@@ -50,9 +51,9 @@ st.markdown("""
         border: none !important;
         display: block !important;
         width: 100% !important;
-        height: 100vh !important;
-        min-height: 100vh !important;
-        max-height: 100vh !important;
+        height: calc(100vh - 64px) !important;
+        min-height: calc(100vh - 64px) !important;
+        max-height: calc(100vh - 64px) !important;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -78,75 +79,6 @@ def is_valid_kr_common_stock(code, name):
         if kw in up_name:
             return False
     return True
-
-# =========================================================
-# 3. 기본 검증 펀더멘털 맵 (주요 종목 보정용)
-# =========================================================
-VERIFIED_FUND_MAP = {
-    "005850": (7.1, 0.83, 0.42, 12.1, 13.4, -108.8, -2.4, 9.1, 6.1, 3200),
-    "012330": (6.8, 0.58, 0.44, 9.4, 42.5, 28.0, 24.0, 11.2, 2.1, 48000),
-    "097950": (12.4, 0.68, 0.22, 6.2, 68.0, 18.0, 15.0, 6.8, 1.8, 18000),
-    "128940": (31.7, 3.85, 2.95, 13.8, 62.5, 28.4, 24.0, 12.5, 0.2, 1650),
-    "005930": (11.4, 1.12, 1.35, 10.8, 26.4, 145.0, 120.0, 22.5, 2.3, 450000),
-    "000660": (8.9, 1.85, 2.15, 24.5, 58.2, 310.0, 280.0, 68.4, 1.1, 180000),
-    "042700": (24.5, 7.20, 8.40, 31.2, 21.0, 180.0, 150.0, 95.0, 0.8, 2800),
-    "009150": (14.2, 1.15, 0.98, 8.9, 44.1, 34.0, 28.0, 14.2, 1.4, 12000),
-    "036930": (13.8, 2.35, 2.45, 18.6, 38.5, 65.0, 52.0, 31.2, 0.5, 950),
-    "058470": (21.0, 4.10, 6.80, 21.4, 11.2, 26.5, 24.0, 18.4, 1.6, 1400),
-    "403870": (26.4, 6.80, 7.90, 28.5, 14.8, 32.0, 29.0, 21.0, 0.7, 1100),
-    "222800": (15.6, 1.45, 0.68, 11.2, 68.0, 88.0, 62.0, 19.5, 0.9, 1800),
-    "267260": (18.5, 5.40, 2.80, 33.4, 74.2, 92.0, 84.0, 34.5, 1.2, 5400),
-    "298040": (14.8, 2.15, 0.89, 17.8, 79.0, 74.0, 65.0, 23.8, 1.1, 4100),
-    "010120": (16.2, 2.40, 1.15, 16.4, 76.5, 41.0, 36.0, 18.9, 1.5, 3800),
-    "001440": (19.4, 1.65, 0.74, 9.8, 62.0, 48.0, 39.0, 16.4, 0.4, 1500),
-    "034020": (22.8, 1.75, 0.92, 8.5, 78.4, 38.0, 31.0, 12.1, 0.0, 8200),
-    "012450": (16.9, 3.45, 1.48, 22.8, 78.9, 85.0, 76.0, 36.2, 0.7, 9400),
-    "079550": (19.2, 3.10, 1.38, 18.2, 75.4, 44.0, 38.0, 26.8, 1.0, 2900),
-    "064350": (15.4, 2.85, 1.24, 20.4, 77.2, 68.0, 59.0, 29.1, 0.6, 4600),
-    "329180": (21.5, 3.20, 1.18, 16.8, 79.5, 115.0, 98.0, 24.5, 0.5, 7500),
-    "042660": (23.0, 2.95, 1.05, 14.2, 78.0, 95.0, 82.0, 22.0, 0.0, 5100),
-    "277810": (65.0, 11.20, 18.50, 17.5, 18.4, 58.0, 49.0, 42.0, 0.0, 210),
-    "108490": (42.0, 5.40, 9.20, 13.8, 22.1, 45.0, 38.0, 31.5, 0.0, 150),
-    "307950": (22.4, 2.75, 1.12, 14.6, 54.0, 28.0, 24.0, 17.8, 0.9, 2600),
-    "263860": (17.8, 2.60, 2.85, 18.4, 24.5, 36.0, 31.0, 21.4, 1.3, 180),
-    "053800": (24.5, 2.35, 2.40, 11.2, 29.0, 12.0, 14.0, 9.5, 1.2, 340),
-    "012750": (11.8, 1.28, 0.85, 12.4, 31.2, 12.5, 11.0, 8.4, 4.1, 3100),
-    "030520": (10.6, 1.05, 1.25, 11.8, 36.8, 31.0, 26.0, 16.2, 3.2, 520),
-    "207940": (48.0, 6.10, 14.20, 14.2, 46.5, 29.0, 25.0, 21.5, 0.0, 16000),
-    "068270": (29.5, 2.15, 8.60, 9.4, 32.0, 42.0, 35.0, 33.4, 0.6, 9800),
-    "196170": (54.0, 14.50, 28.00, 28.0, 19.5, 120.0, 95.0, 65.0, 0.0, 640),
-    "214450": (16.4, 3.65, 5.10, 24.8, 16.2, 46.0, 41.0, 32.8, 1.2, 1450),
-    "278470": (15.9, 4.20, 2.65, 29.4, 28.4, 52.0, 45.0, 38.5, 1.8, 1320),
-    "005380": (5.4, 0.62, 0.34, 13.8, 72.0, 18.0, 16.5, 9.8, 4.8, 145000),
-    "000270": (4.9, 0.78, 0.41, 18.9, 64.5, 22.5, 20.0, 11.4, 5.6, 112000),
-    "105560": (6.8, 0.56, 1.40, 9.8, 78.0, 16.5, 15.0, 10.2, 4.5, 52000),
-    "175330": (5.2, 0.51, 1.15, 12.6, 76.5, 14.2, 13.0, 9.5, 6.2, 6800),
-    "138040": (8.1, 1.45, 1.32, 21.5, 79.0, 21.0, 19.5, 14.0, 4.9, 24000),
-    "033780": (11.5, 1.32, 1.95, 13.4, 34.2, 15.8, 14.2, 11.2, 5.1, 12500),
-    "003230": (16.8, 4.85, 2.95, 32.1, 41.0, 82.0, 74.0, 44.5, 0.8, 3900),
-    "NVDA": (13.7, 22.4, 14.20, 85.2, 22.4, 107.7, 98.0, 103.2, 0.03, 64000),
-    "GLW": (19.5, 3.80, 2.65, 18.2, 64.0, 32.0, 28.0, 16.5, 2.1, 2400),
-    "AMD": (24.5, 3.85, 7.40, 18.5, 12.4, 48.0, 42.0, 26.5, 0.0, 3400),
-    "TSM": (19.8, 6.40, 8.90, 29.5, 28.0, 52.0, 46.0, 36.0, 1.4, 48000),
-    "AVGO": (28.4, 14.2, 12.40, 42.5, 68.0, 44.0, 41.0, 41.2, 1.2, 21000),
-    "MU": (9.4, 2.15, 2.80, 18.8, 34.5, 140.0, 115.0, 62.0, 0.4, 8500),
-    "CRWV": (-8.6, 5.61, 2.30, -25.0, 88.0, 45.0, 60.0, 168.0, 0.0, 2300),
-    "NBIS": (-12.0, 4.80, 4.10, -14.0, 35.0, 50.0, 65.0, 140.0, 0.0, 450),
-    "AAPL": (31.2, 42.0, 7.90, 135.0, 78.5, 14.5, 13.0, 7.8, 0.45, 118000),
-    "MSFT": (33.4, 11.8, 11.50, 36.2, 32.0, 18.2, 16.8, 16.4, 0.72, 112000),
-    "AMZN": (34.0, 8.40, 3.20, 22.8, 56.4, 48.0, 42.0, 12.8, 0.0, 108000),
-    "META": (24.6, 8.95, 8.40, 35.4, 26.8, 54.0, 49.0, 21.5, 0.35, 86000),
-    "GOOGL": (21.8, 6.40, 6.10, 30.2, 18.4, 29.0, 26.0, 14.8, 0.45, 104000),
-    "PLTR": (68.0, 22.4, 24.50, 24.5, 12.4, 65.0, 58.0, 30.2, 0.0, 1100),
-    "PANW": (36.5, 16.2, 13.50, 28.4, 48.0, 39.0, 35.0, 39.0, 0.0, 3200),
-    "CRWD": (44.0, 19.5, 16.80, 24.6, 42.5, 42.0, 38.0, 31.4, 0.0, 1400),
-    "LLY": (38.5, 34.0, 17.50, 58.4, 72.0, 72.0, 64.0, 36.5, 0.65, 8900),
-    "WMT": (29.4, 7.80, 0.95, 21.4, 64.0, 14.2, 13.0, 6.2, 1.1, 35000),
-    "PYPL": (12.4, 3.45, 1.85, 24.2, 54.0, 21.5, 19.0, 8.4, 0.0, 6400),
-    "RKLB": (48.0, 12.5, 15.40, 17.5, 44.0, 55.0, 48.0, 48.0, 0.0, 120),
-    "BE": (34.0, 9.20, 2.40, 19.2, 68.0, 62.0, 51.0, 34.5, 0.0, 240),
-    "TSLA": (65.0, 12.4, 8.90, 18.4, 24.0, 22.0, 18.0, 14.5, 0.0, 14500),
-}
 
 # =========================================================
 # 4. 코스피·코스닥 & 미국 통합 마스터 디렉토리
@@ -402,91 +334,308 @@ def get_global_common_directory():
     return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 5. 실시간 시세 & 재무 데이터 수집
+# 5. 실시간 시세 & 재무 데이터 수집 (서버에서만 수집, 가짜 기본값 없음)
 # =========================================================
-def fetch_naver_kr_realtime(code):
+UA = {"User-Agent": "Mozilla/5.0"}
+FUND_TTL = 3600 * 6
+
+def num(v):
+    """숫자로 바꿀 수 없으면 None (0이나 임의값으로 채우지 않는다)."""
+    if v is None:
+        return None
     try:
-        url = f"https://m.stock.naver.com/api/stock/{code}/basic"
-        headers = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"}
-        r = requests.get(url, headers=headers, timeout=2.5)
-        if r.status_code != 200:
-            return None
-        data = r.json()
-        p_str = str(data.get("closePrice", "")).replace(",", "").strip()
-        c_str = str(data.get("fluctuationsRatio", "0")).replace(",", "").strip()
-        if p_str and p_str.replace(".", "", 1).isdigit():
-            return {"price": float(p_str), "chg_pct": float(c_str) if c_str else 0.0, "session": "KRX"}
-    except Exception:
-        pass
+        x = float(re.sub(r"[,%배원\s]", "", str(v)))
+    except ValueError:
+        return None
+    return x if np.isfinite(x) else None
+
+def pos_div(a, b):
+    return a / b if (a is not None and b is not None and b > 0) else None
+
+def growth(cur, prev):
+    if cur is None or prev is None or prev == 0:
+        return None
+    return (cur - prev) / abs(prev) * 100.0
+
+def first_of(*vals):
+    for v in vals:
+        if v is not None:
+            return v
     return None
 
-def normalize_dividend_yield(info):
-    try:
-        cur_px = info.get("currentPrice") or info.get("regularMarketPrice") or info.get("previousClose")
-        div_rate = info.get("dividendRate") or info.get("trailingAnnualDividendRate")
-        if cur_px and div_rate and float(cur_px) > 0 and float(div_rate) >= 0:
-            calc_dy = (float(div_rate) / float(cur_px)) * 100.0
-            if 0.0 <= calc_dy <= 20.0:
-                return round(calc_dy, 2)
-        raw_dy = info.get("dividendYield")
-        if raw_dy is not None:
-            v = float(raw_dy)
-            if v < 0:
-                return 0.0
-            dy_pct = v * 100.0 if v < 0.25 else v
-            if dy_pct > 20.0:
-                dy_pct = dy_pct / 100.0
-            return round(min(max(dy_pct, 0.0), 20.0), 2)
-    except Exception:
-        pass
-    return None
+def parse_eok(text):
+    """'2조 6,650억' -> 26650.0 (억원)"""
+    s = str(text or "").replace(",", "").replace(" ", "")
+    jo = re.search(r"(\d+)조", s)
+    eok = re.search(r"(\d+)억", s)
+    if not jo and not eok:
+        return None
+    return (int(jo.group(1)) * 10000 if jo else 0) + (int(eok.group(1)) if eok else 0)
 
-def fetch_yf_live_fundamentals(yf_ticker):
+def naver_json(code, path):
     try:
-        info = yf.Ticker(yf_ticker).info or {}
-        if not info:
-            return {}
-        per = info.get("trailingPE") or info.get("forwardPE")
-        pbr = info.get("priceToBook")
-        psr = info.get("priceToSalesTrailing12Months")
-        roe = info.get("returnOnEquity")
-        dte = info.get("debtToEquity")
-        eg = info.get("earningsQuarterlyGrowth") or info.get("earningsGrowth")
-        rg = info.get("revenueGrowth")
-        dy_clean = normalize_dividend_yield(info)
-        ocf = info.get("operatingCashflow")
-        ebitda = info.get("ebitda")
-        ev = info.get("enterpriseValue")
-        ey_live = (float(ebitda) / float(ev)) * 100.0 if (ebitda and ev and float(ev) > 0) else None
-        return {
-            "per": float(per) if per is not None else None,
-            "pbr": float(pbr) if pbr is not None else None,
-            "psr": float(psr) if psr is not None else None,
-            "roe": float(roe) * 100.0 if roe is not None else None,
-            "debt": float(dte) if dte is not None else None,
-            "eps_g": float(eg) * 100.0 if eg is not None else None,
-            "rev_g": float(rg) * 100.0 if rg is not None else None,
-            "div_y": dy_clean,
-            "ocf": float(ocf) if ocf is not None else None,
-            "ey": ey_live,
-            "name": info.get("shortName") or info.get("longName"),
-            "exchange": info.get("exchange"),
-            "sector": info.get("sector")
-        }
+        r = requests.get(f"https://m.stock.naver.com/api/stock/{code}/{path}", headers=UA, timeout=4)
+        return r.json() if r.status_code == 200 else {}
     except Exception:
         return {}
 
-def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live_fund, naver_rt=None, now_str=""):
+def fetch_naver_kr_realtime(code):
+    data = naver_json(code, "basic")
+    price = num(data.get("closePrice"))
+    if not price or price <= 0:
+        return None
+    return {"price": price, "chg_pct": num(data.get("fluctuationsRatio")),
+            "date": str(data.get("localTradedAt") or "")[:10], "name": data.get("stockName")}
+
+def fetch_naver_bars(code):
+    """네이버 수정주가 일봉."""
+    try:
+        url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count=950&requestType=0"
+        r = requests.get(url, headers=UA, timeout=5)
+        rows = []
+        for item in re.findall(r'data="([^"]+)"', r.text):
+            p = item.split("|")
+            if len(p) >= 6 and len(p[0]) == 8 and (num(p[4]) or 0) > 0:
+                c = num(p[4])
+                rows.append((pd.Timestamp(p[0]), num(p[1]) or c, num(p[2]) or c, num(p[3]) or c, c, num(p[5]) or 0.0))
+        if len(rows) < 30:
+            return None
+        return pd.DataFrame(rows, columns=["Date", "Open", "High", "Low", "Close", "Volume"]).set_index("Date")
+    except Exception:
+        return None
+
+def naver_table(code, period):
+    """period: annual | quarter. 컨센서스(추정치) 열은 버리고 확정 실적만 {항목: [과거→최근]}."""
+    info = (naver_json(code, f"finance/{period}") or {}).get("financeInfo") or {}
+    keys = sorted(t.get("key") for t in info.get("trTitleList", []) if t.get("key") and t.get("isConsensus") != "Y")
+    out = {}
+    for row in info.get("rowList", []):
+        cols = row.get("columns") or {}
+        out[str(row.get("title", "")).strip()] = [num((cols.get(k) or {}).get("value")) for k in keys]
+    return out
+
+def t_last(tbl, name, back=0):
+    vals = tbl.get(name) or []
+    return vals[-1 - back] if len(vals) > back else None
+
+def t_sum4(tbl, name):
+    vals = (tbl.get(name) or [])[-4:]
+    return sum(vals) if len(vals) == 4 and all(v is not None for v in vals) else None
+
+def yf_row(df, *names):
+    """yfinance 재무제표에서 한 항목을 최근→과거 순 Series로."""
+    if df is None or getattr(df, "empty", True):
+        return pd.Series(dtype=float)
+    for n in names:
+        if n in df.index:
+            s = pd.to_numeric(df.loc[n], errors="coerce").dropna()
+            if len(s):
+                return s.sort_index(ascending=False)
+    return pd.Series(dtype=float)
+
+def ttm(q, a, *names):
+    """최근 4개 분기 합. 분기가 비어 있으면 최근 연간값."""
+    s = yf_row(q, *names)
+    if len(s) >= 4 and (s.index[0] - s.index[3]).days <= 300:
+        return float(s.iloc[:4].sum())
+    s = yf_row(a, *names)
+    return float(s.iloc[0]) if len(s) else None
+
+def latest(q, a, *names):
+    for df in (q, a):
+        s = yf_row(df, *names)
+        if len(s):
+            return float(s.iloc[0])
+    return None
+
+def yoy_quarter(q, *names):
+    s = yf_row(q, *names)
+    for d, v in s.iloc[1:].items():
+        if 330 <= (s.index[0] - d).days <= 400:
+            return growth(float(s.iloc[0]), float(v))
+    return None
+
+def yf_statements(yf_ticker):
+    t = yf.Ticker(yf_ticker)
+    def safe(attr):
+        try:
+            return getattr(t, attr)
+        except Exception:
+            return None
+    info = safe("info") or {}
+    q_is, a_is = safe("quarterly_income_stmt"), safe("income_stmt")
+    q_bs, a_bs = safe("quarterly_balance_sheet"), safe("balance_sheet")
+    q_cf, a_cf = safe("quarterly_cashflow"), safe("cashflow")
+
+    # ADR 등: 재무제표 통화와 주가 통화가 다르면 환산
+    cur, fin = info.get("currency"), info.get("financialCurrency")
+    fx = 1.0
+    if cur and fin and cur != fin:
+        try:
+            fx = float(yf.Ticker(f"{fin}{cur}=X").fast_info["last_price"])
+        except Exception:
+            fx = None
+    def money(v):
+        return v * fx if (v is not None and fx is not None) else None
+
+    annual_eps = yf_row(a_is, "Diluted EPS", "Basic EPS")
+    rev_a = yf_row(a_is, "Total Revenue")
+    d = {
+        "ni": money(ttm(q_is, a_is, "Net Income Common Stockholders", "Net Income")),
+        "rev": money(ttm(q_is, a_is, "Total Revenue")),
+        "ebit": money(ttm(q_is, a_is, "Operating Income", "EBIT")),
+        "ocf": money(ttm(q_cf, a_cf, "Operating Cash Flow")),
+        "equity": money(latest(q_bs, a_bs, "Stockholders Equity")),
+        "liab": money(latest(q_bs, a_bs, "Total Liabilities Net Minority Interest")),
+        "debt_total": money(latest(q_bs, a_bs, "Total Debt")),
+        "cash": money(latest(q_bs, a_bs, "Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents")),
+        "cur_assets": money(latest(q_bs, a_bs, "Current Assets")),
+        "cur_liab": money(latest(q_bs, a_bs, "Current Liabilities")),
+        "cur_debt": money(latest(q_bs, a_bs, "Current Debt And Capital Lease Obligation", "Current Debt")),
+        "ppe": money(latest(q_bs, a_bs, "Net PPE")),
+        "eps_g_q": yoy_quarter(q_is, "Diluted EPS", "Basic EPS"),
+        "eps_g_y": growth(float(annual_eps.iloc[0]), float(annual_eps.iloc[1])) if len(annual_eps) >= 2 else None,
+        "rev_g": first_of(yoy_quarter(q_is, "Total Revenue"),
+                          growth(float(rev_a.iloc[0]), float(rev_a.iloc[1])) if len(rev_a) >= 2 else None),
+        "mcap": num(info.get("marketCap")),
+        "info_px": num(info.get("currentPrice") or info.get("regularMarketPrice")),
+        "trailing_eps": num(info.get("trailingEps")),
+        "shares": num(info.get("sharesOutstanding")),
+        "div_rate": num(info.get("dividendRate")),
+        "financial": info.get("sector") == "Financial Services",
+        "name": info.get("shortName") or info.get("longName"),
+    }
+    return d
+
+def fetch_fundamentals(mkt, code, yf_ticker):
+    """가격과 무관한 원자료만 모은다. 비율은 매번 현재가로 다시 계산한다."""
+    try:
+        d = yf_statements(yf_ticker)
+    except Exception:
+        d = {}
+    if mkt == "KR":
+        integ = naver_json(code, "integration")
+        items = {str(i.get("code", "")): i.get("value") for i in integ.get("totalInfos", [])}
+        q, a = naver_table(code, "quarter"), naver_table(code, "annual")
+        d["n_mcap_eok"] = parse_eok(items.get("marketValue"))
+        d["n_px"] = (fetch_naver_kr_realtime(code) or {}).get("price")
+        d["eps_ttm"] = first_of(t_sum4(q, "EPS"), num(items.get("eps")))
+        d["bps"] = first_of(t_last(q, "BPS"), num(items.get("bps")))
+        d["n_div"] = num(items.get("dividendYieldRatio"))
+        rev_eok, op_eok = t_sum4(q, "매출액"), t_sum4(q, "영업이익")
+        if rev_eok is not None:
+            d["rev"] = rev_eok * 1e8
+        if op_eok is not None:
+            d["ebit"] = op_eok * 1e8
+        d["n_roe"] = first_of(t_last(a, "ROE"), t_last(q, "ROE"))
+        d["n_debt"] = first_of(t_last(q, "부채비율"), t_last(a, "부채비율"))
+        d["eps_g_q"] = first_of(growth(t_last(q, "EPS"), t_last(q, "EPS", 4)), d.get("eps_g_q"))
+        d["eps_g_y"] = first_of(growth(t_last(a, "EPS"), t_last(a, "EPS", 1)), d.get("eps_g_y"))
+        d["rev_g"] = first_of(growth(t_last(q, "매출액"), t_last(q, "매출액", 4)), d.get("rev_g"))
+    return d
+
+def get_fundamentals(cache, mkt, code, yf_ticker):
+    hit = cache.get(yf_ticker)
+    if hit and time.time() - hit[0] < FUND_TTL:
+        return hit[1]
+    d = fetch_fundamentals(mkt, code, yf_ticker)
+    # 수집에 실패한 결과는 캐시하지 않고 다음에 다시 시도
+    if d.get("rev") is not None or d.get("eps_ttm") is not None:
+        cache[yf_ticker] = (time.time(), d)
+    return d
+
+@st.cache_resource
+def fundamentals_cache():
+    return {}
+
+def compute_ratios(mkt, price, d):
+    """현재가 기준으로 밸류에이션 계산. 계산 불가 항목은 None."""
+    mcap = None
+    if mkt == "KR" and d.get("n_mcap_eok") and d.get("n_px"):
+        mcap = d["n_mcap_eok"] * 1e8 * price / d["n_px"]
+    if mcap is None and d.get("mcap") and d.get("info_px"):
+        mcap = d["mcap"] * price / d["info_px"]
+    if mcap is None and d.get("shares"):
+        mcap = d["shares"] * price
+
+    per = pbr = None
+    loss = False
+    if mkt == "KR" and d.get("eps_ttm") is not None:
+        loss = d["eps_ttm"] <= 0
+        per = pos_div(price, d["eps_ttm"])
+    elif d.get("ni") is not None:
+        loss = d["ni"] <= 0
+        per = pos_div(mcap, d["ni"])
+    elif d.get("trailing_eps") is not None:
+        loss = d["trailing_eps"] <= 0
+        per = pos_div(price, d["trailing_eps"])
+    if mkt == "KR":
+        pbr = pos_div(price, d.get("bps"))
+    pbr = first_of(pbr, pos_div(mcap, d.get("equity")))
+    psr = pos_div(mcap, d.get("rev"))
+
+    equity = d.get("equity")
+    roe = d.get("n_roe")
+    if roe is None and d.get("ni") is not None and equity and equity > 0:
+        roe = d["ni"] / equity * 100
+    debt = d.get("n_debt")
+    if debt is None and d.get("liab") is not None and equity and equity > 0:
+        debt = d["liab"] / equity * 100   # 부채비율 = 부채총계 / 자본총계
+
+    # 마법공식: EY = EBIT / EV, ROIC = EBIT / (순운전자본 + 순유형자산). 금융업은 제외
+    ey = roic = None
+    ebit = d.get("ebit")
+    if ebit is not None and not d.get("financial"):
+        if mcap and d.get("debt_total") is not None and d.get("cash") is not None:
+            ev = mcap + d["debt_total"] - d["cash"]
+            ey = ebit / ev * 100 if ev > 0 else None
+        if all(d.get(k) is not None for k in ("cur_assets", "cur_liab", "cash", "ppe")):
+            nwc = (d["cur_assets"] - d["cash"]) - (d["cur_liab"] - (d.get("cur_debt") or 0))
+            capital = max(nwc, 0) + d["ppe"]
+            roic = ebit / capital * 100 if capital > 0 else None
+
+    if mkt == "KR":
+        div = d.get("n_div")
+    elif d.get("div_rate") is not None:
+        div = d["div_rate"] / price * 100
+    else:
+        div = 0.0 if d.get("mcap") else None
+
+    eps_q, eps_y = d.get("eps_g_q"), d.get("eps_g_y")
+    g = first_of(eps_y, eps_q)
+    pegy = None
+    if per is not None and g is not None and g + (div or 0) > 0:
+        pegy = per / (g + (div or 0))
+    return {"per": per, "loss": loss, "pbr": pbr, "psr": psr, "roe": roe, "debt": debt, "ey": ey, "roic": roic,
+            "div": div, "eps_q": eps_q, "eps_y": eps_y, "rev_g": d.get("rev_g"), "pegy": pegy, "ocf": d.get("ocf")}
+
+def apply_realtime(df, rt):
+    """실시간 현재가를 일봉에도 반영해 이평선·RS·피벗이 같은 가격을 쓰게 한다."""
+    if not rt or not rt.get("date"):
+        return df
+    day, px = pd.Timestamp(rt["date"]), rt["price"]
+    last = pd.Timestamp(df.index[-1]).tz_localize(None).normalize()
+    df = df.copy()
+    if day == last:
+        idx = df.index[-1]
+        df.loc[idx, "Close"] = px
+        df.loc[idx, "High"] = max(df.loc[idx, "High"], px)
+        df.loc[idx, "Low"] = min(df.loc[idx, "Low"], px)
+    elif day > last:
+        df.loc[day, ["Open", "High", "Low", "Close", "Volume"]] = [px, px, px, px, 0.0]
+    return df
+
+def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, fund, naver_rt=None, now_str=""):
+    df = apply_realtime(df, naver_rt)
     close, high, vol = df["Close"], df["High"], df["Volume"]
     price = float(close.iloc[-1])
     prev = float(close.iloc[-2]) if len(close) >= 2 else price
     chg_pct = (price - prev) / prev * 100 if prev > 0 else 0.0
-    session_tag = "KRX" if mkt == "KR" else "US"
-
-    if naver_rt and naver_rt.get("price", 0) > 0:
+    if naver_rt:
         price = naver_rt["price"]
-        chg_pct = naver_rt["chg_pct"]
-        session_tag = "KRX"
+        if naver_rt.get("chg_pct") is not None:
+            chg_pct = naver_rt["chg_pct"]
+    session_tag = "KRX" if mkt == "KR" else "US"
 
     bars = [
         {"date": str(dt_idx)[:10], "open": round(float(r["Open"]), 2), "high": round(float(r["High"]), 2),
@@ -514,32 +663,20 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     avg_vol20 = float(vol.iloc[-21:-1].mean()) if len(vol) >= 21 else float(vol.mean())
     vol_ratio = float(vol.iloc[-1]) / avg_vol20 if avg_vol20 > 0 else 1.0
 
-    fb = VERIFIED_FUND_MAP.get(tk, (15.0, 1.5, 1.4, 14.0, 45.0, 20.0, 18.0, 14.0, 1.2, 2000))
-    per = live_fund.get("per") if live_fund.get("per") is not None else fb[0]
-    pbr = live_fund.get("pbr") if live_fund.get("pbr") is not None else fb[1]
-    psr = live_fund.get("psr") if live_fund.get("psr") is not None else fb[2]
-    roe = live_fund.get("roe") if live_fund.get("roe") is not None else fb[3]
-    debt = live_fund.get("debt") if live_fund.get("debt") is not None else fb[4]
-    eps_q = live_fund.get("eps_g") if live_fund.get("eps_g") is not None else fb[5]
-    eps_y = live_fund.get("eps_g") if live_fund.get("eps_g") is not None else fb[6]
-    rev_g = live_fund.get("rev_g") if live_fund.get("rev_g") is not None else fb[7]
-    div_y = live_fund.get("div_y") if live_fund.get("div_y") is not None else fb[8]
-    if div_y is None or div_y < 0 or div_y > 20.0:
-        div_y = fb[8]
-    ocf_ttm = live_fund.get("ocf") if live_fund.get("ocf") is not None else fb[9]
+    f = compute_ratios(mkt, price, fund or {})
+    per, psr, roe, debt, pegy = f["per"], f["psr"], f["roe"], f["debt"], f["pegy"]
+    eps_q, eps_y, rev_g, ocf, ey, roic = f["eps_q"], f["eps_y"], f["rev_g"], f["ocf"], f["ey"], f["roic"]
 
-    ey_val = live_fund.get("ey") if live_fund.get("ey") is not None else (round(100.0 / per, 2) if per > 0 else -5.0)
-    roic_val = round(roe / (1.0 + max(debt, 0.0) / 220.0), 2) if roe > 0 else roe
+    def ge(v, x): return v is not None and v >= x
+    def le(v, x): return v is not None and v <= x
+    cash_ok = ocf is not None and ocf > 0
 
-    growth_base = max(eps_q, eps_y, rev_g)
-    pegy = round(per / max(growth_base + div_y, 1.0), 2) if per > 0 else 99.0
-
-    o_pass = (eps_q >= 25) and ((rev_g >= 15) or (eps_y >= 20)) and (roe >= 17) and (rs_rating >= 80) and (ocf_ttm > 0)
-    o_warn = (not o_pass) and (eps_q >= 15) and (roe >= 14) and (rs_rating >= 70)
+    o_pass = ge(eps_q, 25) and (ge(rev_g, 15) or ge(eps_y, 20)) and ge(roe, 17) and (rs_rating >= 80) and cash_ok
+    o_warn = (not o_pass) and ge(eps_q, 15) and ge(roe, 14) and (rs_rating >= 70)
     st_oneil = "PASS" if o_pass else ("WARN" if o_warn else "FAIL")
 
-    l_pass = (per > 0) and (0 < pegy <= 1.0) and (debt <= 80) and (ocf_ttm > 0)
-    l_warn = (not l_pass) and (per > 0) and (0 < pegy <= 1.3) and (debt <= 90)
+    l_pass = ge(per, 0) and le(pegy, 1.0) and le(debt, 80) and cash_ok
+    l_warn = (not l_pass) and ge(per, 0) and le(pegy, 1.3) and le(debt, 90)
     st_lynch = "PASS" if l_pass else ("WARN" if l_warn else "FAIL")
 
     t_checks = [price > ma150, price > ma200, ma150 > ma200, ma200_slope > 0, ma50 > ma150, price > ma50, price >= low52 * 1.25, price >= high52 * 0.75]
@@ -552,13 +689,15 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     r_warn = (not r_pass) and (-5.0 <= pivot_gap <= 12.0) and (vol_ratio >= 1.15)
     st_liver = "PASS" if r_pass else ("WARN" if r_warn else "FAIL")
 
-    f_pass = (0 < psr <= 1.5) and (debt <= 80) and (ocf_ttm > 0) and (ma200_gap >= -10.0)
-    f_warn = (not f_pass) and (0 < psr <= 2.2) and (debt <= 85) and (ocf_ttm > 0) and (ma200_gap >= -15.0)
+    f_pass = le(psr, 1.5) and le(debt, 80) and cash_ok and (ma200_gap >= -10.0)
+    f_warn = (not f_pass) and le(psr, 2.2) and le(debt, 85) and cash_ok and (ma200_gap >= -15.0)
     st_fisher = "PASS" if f_pass else ("WARN" if f_warn else "FAIL")
 
-    g_pass = (ey_val >= 8.0) and (roic_val >= 15.0) and (debt <= 80) and (ocf_ttm > 0)
-    g_warn = (not g_pass) and (ey_val >= 6.0) and (roic_val >= 11.0) and (debt <= 90) and (ocf_ttm > 0)
+    g_pass = ge(ey, 8.0) and ge(roic, 15.0) and le(debt, 80) and cash_ok
+    g_warn = (not g_pass) and ge(ey, 6.0) and ge(roic, 11.0) and le(debt, 90) and cash_ok
     st_green = "PASS" if g_pass else ("WARN" if g_warn else "FAIL")
+
+    def r2(v): return None if v is None else round(float(v), 2)
 
     statuses = {"oneil": st_oneil, "lynch": st_lynch, "minervini": st_miner, "livermore": st_liver, "fisher": st_fisher, "greenblatt": st_green}
     pass_cnt = sum(1 for k in ["oneil", "lynch", "minervini", "livermore", "fisher"] if statuses[k] == "PASS")
@@ -573,10 +712,10 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, live
     rec = {
         "id": f"{mkt}:{tk}", "market": mkt, "exchange": indices[0] if indices else ("KOSPI" if mkt == "KR" else "NASDAQ"),
         "session": session_tag, "ticker": tk, "name": name, "engName": name, "sector": sector, "indices": indices,
-        "fetchedAt": now_str, "dataComplete": True, "price": round(price, 2), "changePct": round(chg_pct, 2),
-        "per": round(per, 2), "pbr": round(pbr, 2), "psr": round(psr, 2), "pegy": round(pegy, 2), "divYield": round(div_y, 2),
-        "roe": round(roe, 2), "roic": round(roic_val, 2), "earningsYield": round(ey_val, 2), "debtRatio": round(debt, 2),
-        "epsGrowthQ": round(eps_q, 2), "epsGrowthY": round(eps_y, 2), "revGrowth": round(rev_g, 2), "ocfTtm": ocf_ttm,
+        "fetchedAt": now_str, "dataComplete": all(v is not None for v in (psr, roe, debt, ocf)), "price": round(price, 2), "changePct": round(chg_pct, 2),
+        "per": r2(per), "pbr": r2(f["pbr"]), "psr": r2(psr), "pegy": r2(pegy), "divYield": r2(f["div"]),
+        "roe": r2(roe), "roic": r2(roic), "earningsYield": r2(ey), "debtRatio": r2(debt), "isLoss": f["loss"],
+        "epsGrowthQ": r2(eps_q), "epsGrowthY": r2(eps_y), "revGrowth": r2(rev_g), "ocfTtm": ocf,
         "rsRating": round(rs_rating, 1), "ma50": round(ma50, 2), "ma150": round(ma150, 2), "ma200": round(ma200, 2),
         "ma200Slope": round(ma200_slope, 4), "ma200GapPct": round(ma200_gap, 2), "high52w": round(high52, 2), "low52w": round(low52, 2),
         "volW": round(vol_w, 2), "volM": round(vol_m, 2), "pivotPrice": round(pivot_price, 2), "pivotGapPct": round(pivot_gap, 2),
@@ -690,59 +829,113 @@ INITIAL_US = [
     ("TSLA", "TSLA", "테슬라 (Tesla)", ["NASDAQ", "SP500"], "EV & AI"),
 ]
 
-@st.cache_data(ttl=900)
-def build_initial_universe():
+def yf_bars(raw, ticker):
+    try:
+        df = raw[ticker].dropna(subset=["Close"]).copy()
+        df.index = pd.to_datetime(df.index).tz_localize(None)
+        return df
+    except Exception:
+        return None
+
+def six_month_return(df):
+    if df is None or len(df) < 126:
+        return 0.0
+    return (float(df["Close"].iloc[-1]) / float(df["Close"].iloc[-126]) - 1) * 100
+
+def load_one(cache, mkt, item):
+    yf_t, tk = item[0], item[1]
+    rt = fetch_naver_kr_realtime(tk) if mkt == "KR" else None
+    bars = fetch_naver_bars(tk) if mkt == "KR" else None
+    return get_fundamentals(cache, mkt, tk, yf_t), rt, bars
+
+@st.cache_data(ttl=300, show_spinner="시세·재무제표를 수집하는 중입니다 (첫 실행은 몇 분 걸릴 수 있습니다)")
+def build_universe(items):
+    """items: ((mkt, (yf_ticker, code, name, indices, sector)), ...)"""
+    cache = fundamentals_cache()
     now_str = (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
-    all_items = [("KR", u) for u in INITIAL_KR] + [("US", u) for u in INITIAL_US]
-    yf_tickers = [u[0] for _, u in all_items] + ["^KS11", "^GSPC"]
+    yf_tickers = [u[0] for _, u in items] + ["^KS11", "^GSPC"]
+    raw = yf.download(yf_tickers, period="4y", group_by="ticker", threads=True, progress=False, auto_adjust=True)
+    bench_ret = {"KR": six_month_return(yf_bars(raw, "^KS11")), "US": six_month_return(yf_bars(raw, "^GSPC"))}
 
-    raw = yf.download(yf_tickers, period="4y", group_by="ticker", threads=True, progress=False)
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        loaded = list(ex.map(lambda x: load_one(cache, *x), items))
 
-    bench_ret = {"KR": 0.0, "US": 0.0}
-    for m_k, b_t in [("KR", "^KS11"), ("US", "^GSPC")]:
-        try:
-            bdf = raw[b_t].dropna(subset=["Close"])
-            if len(bdf) >= 126:
-                bench_ret[m_k] = (float(bdf["Close"].iloc[-1]) / float(bdf["Close"].iloc[-126]) - 1) * 100
-        except Exception:
-            pass
-
-    live_funds, naver_rts = {}, {}
-    with ThreadPoolExecutor(max_workers=16) as ex:
-        f_us = {ex.submit(fetch_yf_live_fundamentals, u[0]): u[0] for u in INITIAL_US}
-        f_kr = {ex.submit(fetch_naver_kr_realtime, u[1]): u[1] for u in INITIAL_KR}
-        for fut, t in f_us.items():
-            live_funds[t] = fut.result()
-        for fut, c in f_kr.items():
-            naver_rts[c] = fut.result()
-
-    stocks_by_mkt, bars_by_ticker = {"KR": [], "US": []}, {}
-    for mkt, u in all_items:
+    stocks_by_mkt, bars_by_ticker, errors = {"KR": [], "US": []}, {}, []
+    for (mkt, u), (fund, rt, nbars) in zip(items, loaded):
         yf_t, tk, name, idxs, sector = u
         try:
-            df = raw[yf_t].dropna(subset=["Close"]).copy()
-            if len(df) < 30:
+            df = nbars if nbars is not None else yf_bars(raw, yf_t)
+            if df is None or len(df) < 30:
+                errors.append(f"{name}({tk}): 일봉 없음")
                 continue
-            rec, bars = evaluate_stock_record(mkt, tk, name, idxs, sector, df, bench_ret[mkt], live_funds.get(yf_t, {}), naver_rts.get(tk), now_str)
+            rec, bars = evaluate_stock_record(mkt, tk, name, list(idxs), sector, df, bench_ret[mkt], fund, rt, now_str)
             stocks_by_mkt[mkt].append(rec)
             bars_by_ticker[tk] = bars
-        except Exception:
-            continue
+        except Exception as e:
+            errors.append(f"{name}({tk}): {e}")
+    return stocks_by_mkt, bars_by_ticker, now_str, bench_ret, errors
 
-    return stocks_by_mkt, bars_by_ticker, now_str, bench_ret
+def resolve_query(q, kr_dir, us_dir):
+    up = q.strip().upper()
+    rows = kr_dir + us_dir
+    hit = (next((x for x in rows if up in (x["ticker"].upper(), x["name"].upper())), None)
+           or next((x for x in rows if up in x["searchKeys"]), None))
+    if hit is None:
+        if re.fullmatch(r"\d{6}", up):
+            hit = {"ticker": up, "name": up, "market": "KR", "indices": ["KOSPI"]}
+        elif re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,6}", up):
+            hit = {"ticker": up.replace(".", "-"), "name": up, "market": "US", "indices": ["NYSE"]}
+        else:
+            return None
+    mkt, tk = hit["market"], hit["ticker"]
+    yf_t = tk if mkt == "US" else tk + (".KQ" if "KOSDAQ" in hit["indices"] else ".KS")
+    return (mkt, (yf_t, tk, hit["name"], tuple(hit["indices"]), hit.get("sector", "상장보통주")))
 
 kr_dir, us_dir = get_global_common_directory()
-stocks_by_mkt, bars_by_ticker, updated_at, bench_ret = build_initial_universe()
+base_items = tuple((m, (u[0], u[1], u[2], tuple(u[3]), u[4])) for m, lst in (("KR", INITIAL_KR), ("US", INITIAL_US)) for u in lst)
+extra = st.session_state.setdefault("extra", [])
+
+col_q, col_info, col_r = st.columns([6, 2, 2])
+query = col_q.text_input("종목 추가 조회", placeholder="목록에 없는 종목: 이름·코드·티커 입력 후 Enter", label_visibility="collapsed")
+if col_r.button("🔄 시세·재무 새로고침", use_container_width=True):
+    build_universe.clear()
+    fundamentals_cache().clear()
+
+open_id = ""
+if query:
+    item = resolve_query(query, kr_dir, us_dir)
+    if item is None:
+        st.warning(f"'{query}' 종목을 찾지 못했습니다.")
+    else:
+        if item not in base_items and item not in extra:
+            extra.append(item)
+        open_id = f"{item[0]}:{item[1][1]}"
+
+stocks_by_mkt, bars_by_ticker, updated_at, bench_ret, load_errors = build_universe(base_items + tuple(extra))
+
+LABELS = {"per": "PER", "pbr": "PBR", "psr": "PSR", "roe": "ROE", "debtRatio": "부채비율",
+          "ocfTtm": "영업현금흐름", "earningsYield": "EY", "roic": "ROIC", "epsGrowthQ": "분기 EPS성장", "epsGrowthY": "연간 EPS성장"}
+with col_info.popover("데이터 점검", use_container_width=True):
+    recs = stocks_by_mkt["KR"] + stocks_by_mkt["US"]
+    sel = next((r for r in recs if r["id"] == open_id), None)
+    if sel:
+        st.write(f"**{sel['name']}** 현재가 {sel['price']:,}")
+        st.table(pd.DataFrame({"값": [str(sel[k]) if sel[k] is not None else "없음" for k in LABELS]}, index=list(LABELS.values())))
+    missing = [r["name"] for r in recs if not r["dataComplete"]]
+    st.write(f"재무 데이터 일부 누락 {len(missing)}종목: {', '.join(missing) or '없음'}")
+    if load_errors:
+        st.write("불러오기 실패: " + " / ".join(load_errors))
 
 payload_json = json.dumps({
-    "KR": {"ok": True, "source": "네이버 KRX 정규장 실시간 보통주 스캐너", "fetchedAt": updated_at, "verifiedDb": {"updatedAt": updated_at, "stocks": stocks_by_mkt["KR"]}},
-    "US": {"ok": True, "source": "다우·나스닥·S&P 500 실시간 재무 스캐너", "fetchedAt": updated_at, "verifiedDb": {"updatedAt": updated_at, "stocks": stocks_by_mkt["US"]}},
+    "KR": {"ok": True, "source": "네이버 KRX 보통주 스캐너", "fetchedAt": updated_at, "verifiedDb": {"updatedAt": updated_at, "stocks": stocks_by_mkt["KR"]}},
+    "US": {"ok": True, "source": "다우·나스닥·S&P 500 스캐너", "fetchedAt": updated_at, "verifiedDb": {"updatedAt": updated_at, "stocks": stocks_by_mkt["US"]}},
     "DIR": kr_dir + us_dir,
     "BARS": bars_by_ticker,
     "BENCH": bench_ret,
     "UPDATED_AT": updated_at,
+    "OPEN": open_id,
     "GEMINI_KEY": gemini_api_key
-}, ensure_ascii=False)
+}, ensure_ascii=False).replace("</", "<\\/")
 
 # =========================================================
 # 7. 프론트엔드 (전종목 실시간 재무제표 파서 연동)
@@ -928,297 +1121,7 @@ full_html = f"""<!DOCTYPE html>
       // =========================================================
       // 다중 프록시 & 실시간 KRX / 미국 전종목 재무 + 차트 수집 엔진
       // =========================================================
-      async function fetchWithProxies(targetUrl, asText) {{
-        var proxies = [
-          "https://api.allorigins.win/raw?url=" + encodeURIComponent(targetUrl),
-          "https://corsproxy.io/?" + encodeURIComponent(targetUrl),
-          "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(targetUrl)
-        ];
-        for (var i = 0; i < proxies.length; i++) {{
-          try {{
-            var ctrl = new AbortController();
-            var timer = setTimeout(function () {{ ctrl.abort(); }}, 4500);
-            var res = await _origFetch(proxies[i], {{ signal: ctrl.signal }});
-            clearTimeout(timer);
-            if (!res.ok) continue;
-            if (asText) {{ var t = await res.text(); if (t && t.length > 20) return t; }}
-            else {{ var j = await res.json(); if (j) return j; }}
-          }} catch (e) {{}}
-        }}
-        return null;
-      }}
-
-      function parseCleanNumber(raw) {{
-        if (raw == null) return null;
-        var s = String(raw).replace(/<[^>]+>/g, "").replace(/[,%배원억원조\s]/g, "").trim();
-        if (!s || s === "-" || s === "N/A" || s === "적자" || s === "흑전" || s === "적전") return null;
-        var v = Number(s);
-        return isFinite(v) ? v : null;
-      }}
-
-      // 네이버 모바일 증권 투자지표(PER, PBR, 배당수익률) + 네이버 금융 기업실적(ROE, 부채비율, 매출/EPS 성장률, PSR) 실시간 파싱
-      async function fetchNaverKrLiveFundamentals(code, curPrice) {{
-        var fund = {{}};
-        try {{
-          var intJson = await fetchWithProxies("https://m.stock.naver.com/api/stock/" + encodeURIComponent(code) + "/integration", false);
-          if (intJson && Array.isArray(intJson.totalInfos)) {{
-            for (var i = 0; i < intJson.totalInfos.length; i++) {{
-              var item = intJson.totalInfos[i];
-              var cd = String(item.code || "").toUpperCase();
-              var k = String(item.key || "").toUpperCase();
-              var v = parseCleanNumber(item.value);
-              if (v === null) continue;
-              if (cd === "PER" || k === "PER") fund.per = v;
-              else if (cd === "PBR" || k === "PBR") fund.pbr = v;
-              else if (cd === "DIVIDENDYIELD" || k.indexOf("배당수익률") !== -1) {{
-                if (v >= 0 && v <= 20) fund.divYield = v;
-              }}
-            }}
-          }}
-        }} catch (e) {{}}
-
-        try {{
-          var mainHtml = await fetchWithProxies("https://finance.naver.com/item/main.naver?code=" + encodeURIComponent(code), true);
-          if (mainHtml) {{
-            var perM = mainHtml.match(/id="_per"[^>]*>([^<]+)</);
-            if (perM && fund.per == null) {{ var pv = parseCleanNumber(perM[1]); if (pv !== null) fund.per = pv; }}
-            var pbrM = mainHtml.match(/id="_pbr"[^>]*>([^<]+)</);
-            if (pbrM && fund.pbr == null) {{ var pbv = parseCleanNumber(pbrM[1]); if (pbv !== null) fund.pbr = pbv; }}
-            var dvrM = mainHtml.match(/id="_dvr"[^>]*>([^<]+)</);
-            if (dvrM && fund.divYield == null) {{ var dv = parseCleanNumber(dvrM[1]); if (dv !== null && dv >= 0 && dv <= 20) fund.divYield = dv; }}
-
-            // 기업실적분석 테이블에서 최근 연간/분기 매출액, 영업이익, ROE, 부채비율 추출
-            var copMatch = mainHtml.match(/class="section cop_analysis"[\s\S]*?<\/table>/);
-            if (copMatch) {{
-              var tbl = copMatch[0];
-              function extractRowNums(rowLabel) {{
-                var reRow = new RegExp(rowLabel + "[\\s\\S]*?<\\/tr>");
-                var rm = tbl.match(reRow);
-                if (!rm) return [];
-                var tds = rm[0].match(/<td[^>]*>[\s\S]*?<\/td>/g) || [];
-                var vals = [];
-                for (var t = 0; t < tds.length; t++) {{
-                  var numVal = parseCleanNumber(tds[t]);
-                  if (numVal !== null) vals.push(numVal);
-                }}
-                return vals;
-              }}
-              var revVals = extractRowNums("매출액");
-              if (revVals.length >= 2 && revVals[revVals.length - 2] > 0) {{
-                var lastRev = revVals[revVals.length - 1];
-                var prevRev = revVals[revVals.length - 2];
-                fund.revGrowth = Number((((lastRev - prevRev) / Math.abs(prevRev)) * 100).toFixed(2));
-                // 시가총액 추출 후 PSR 계산
-                var mcapM = mainHtml.match(/id="_market_sum"[^>]*>([\s\S]*?)<\/em>/);
-                if (mcapM && lastRev > 0) {{
-                  var mcapStr = mcapM[1].replace(/<[^>]+>/g, "").replace(/\s+/g, "");
-                  var mcapEok = 0;
-                  var joM = mcapStr.match(/([\d,]+)조/);
-                  var eokM = mcapStr.match(/조([\d,]+)/) || (!joM ? mcapStr.match(/([\d,]+)/) : null);
-                  if (joM) mcapEok += Number(joM[1].replace(/,/g, "")) * 10000;
-                  if (eokM) mcapEok += Number(eokM[1].replace(/,/g, ""));
-                  if (mcapEok > 0) fund.psr = Number((mcapEok / lastRev).toFixed(2));
-                }}
-              }}
-              var opVals = extractRowNums("영업이익");
-              if (opVals.length >= 2 && Math.abs(opVals[opVals.length - 2]) > 0) {{
-                var gOp = ((opVals[opVals.length - 1] - opVals[opVals.length - 2]) / Math.abs(opVals[opVals.length - 2])) * 100;
-                fund.epsGrowthQ = Number(Math.max(-99, Math.min(500, gOp)).toFixed(2));
-                fund.epsGrowthY = fund.epsGrowthQ;
-                fund.ocfTtm = opVals[opVals.length - 1] > 0 ? opVals[opVals.length - 1] : -100;
-              }}
-              var roeVals = extractRowNums("ROE");
-              if (roeVals.length >= 1) fund.roe = roeVals[roeVals.length - 1];
-              var debtVals = extractRowNums("부채비율");
-              if (debtVals.length >= 1) fund.debtRatio = debtVals[debtVals.length - 1];
-            }}
-          }}
-        }} catch (e) {{}}
-        return fund;
-      }}
-
-      async function fetchNaverKrBarsAndKrxPrice(code) {{
-        var bars = [];
-        try {{
-          var xmlText = await fetchWithProxies("https://fchart.stock.naver.com/sise.nhn?symbol=" + encodeURIComponent(code) + "&timeframe=day&count=950&requestType=0", true);
-          if (xmlText && xmlText.indexOf("<item") !== -1) {{
-            var itemMatches = xmlText.match(/data="([^"]+)"/g) || [];
-            for (var i = 0; i < itemMatches.length; i++) {{
-              var p = itemMatches[i].replace(/^data="/, "").replace(/"$/, "").split("|");
-              if (p.length >= 6 && p[0].length === 8) {{
-                var dtStr = p[0].slice(0, 4) + "-" + p[0].slice(4, 6) + "-" + p[0].slice(6, 8);
-                var op = Number(p[1]), hi = Number(p[2]), lo = Number(p[3]), cl = Number(p[4]), vl = Number(p[5]);
-                if (isFinite(cl) && cl > 0) bars.push({{ date: dtStr, open: op || cl, high: hi || cl, low: lo || cl, close: cl, volume: vl || 0 }});
-              }}
-            }}
-          }}
-        }} catch (e) {{}}
-
-        var krxBasic = null;
-        try {{
-          var bJson = await fetchWithProxies("https://m.stock.naver.com/api/stock/" + encodeURIComponent(code) + "/basic", false);
-          if (bJson && bJson.closePrice) {{
-            var cp = Number(String(bJson.closePrice).replace(/,/g, ""));
-            var cr = Number(String(bJson.fluctuationsRatio || "0").replace(/,/g, ""));
-            if (isFinite(cp) && cp > 0) {{
-              krxBasic = {{ price: cp, chgPct: isFinite(cr) ? cr : 0, stockName: bJson.stockName || "" }};
-              if (bars.length > 0) {{
-                bars[bars.length - 1].close = cp;
-                if (cp > bars[bars.length - 1].high) bars[bars.length - 1].high = cp;
-                if (cp < bars[bars.length - 1].low) bars[bars.length - 1].low = cp;
-              }}
-            }}
-          }}
-        }} catch (e) {{}}
-
-        var liveFund = await fetchNaverKrLiveFundamentals(code, krxBasic ? krxBasic.price : 0);
-        return {{ bars: bars.length >= 15 ? bars : null, krxBasic: krxBasic, liveFund: liveFund }};
-      }}
-
-      async function fetchYahooBarsAndFundViaCors(yfSymbol) {{
-        var syms = [yfSymbol];
-        if (yfSymbol.indexOf(".") !== -1 && !yfSymbol.endsWith(".KS") && !yfSymbol.endsWith(".KQ")) syms.push(yfSymbol.replace(/\./g, "-"));
-        var bars = null, liveFund = {{}};
-        for (var s = 0; s < syms.length; s++) {{
-          var json = await fetchWithProxies("https://query1.finance.yahoo.com/v8/finance/chart/" + encodeURIComponent(syms[s]) + "?range=4y&interval=1d", false);
-          var result = json && json.chart && json.chart.result && json.chart.result[0];
-          if (!result || !result.timestamp || !result.indicators || !result.indicators.quote) continue;
-          var ts = result.timestamp, q = result.indicators.quote[0], arr = [];
-          for (var i = 0; i < ts.length; i++) {{
-            if (q.close[i] == null || !isFinite(q.close[i])) continue;
-            arr.push({{
-              date: new Date(ts[i] * 1000).toISOString().slice(0, 10),
-              open: Number((q.open[i] || q.close[i]).toFixed(2)), high: Number((q.high[i] || q.close[i]).toFixed(2)),
-              low: Number((q.low[i] || q.close[i]).toFixed(2)), close: Number(q.close[i].toFixed(2)), volume: Number(q.volume[i] || 0)
-            }});
-          }}
-          if (arr.length >= 15) {{
-            bars = arr;
-            try {{
-              var qsJson = await fetchWithProxies("https://query1.finance.yahoo.com/v10/finance/quoteSummary/" + encodeURIComponent(syms[s]) + "?modules=defaultKeyStatistics,financialData,summaryDetail", false);
-              var qRes = qsJson && qsJson.quoteSummary && qsJson.quoteSummary.result && qsJson.quoteSummary.result[0];
-              if (qRes) {{
-                var sd = qRes.summaryDetail || {{}}, ks = qRes.defaultKeyStatistics || {{}}, fd = qRes.financialData || {{}};
-                if (sd.trailingPE && isNum(sd.trailingPE.raw)) liveFund.per = Number(sd.trailingPE.raw.toFixed(2));
-                else if (ks.forwardPE && isNum(ks.forwardPE.raw)) liveFund.per = Number(ks.forwardPE.raw.toFixed(2));
-                if (ks.priceToBook && isNum(ks.priceToBook.raw)) liveFund.pbr = Number(ks.priceToBook.raw.toFixed(2));
-                if (sd.priceToSalesTrailing12Months && isNum(sd.priceToSalesTrailing12Months.raw)) liveFund.psr = Number(sd.priceToSalesTrailing12Months.raw.toFixed(2));
-                if (fd.returnOnEquity && isNum(fd.returnOnEquity.raw)) liveFund.roe = Number((fd.returnOnEquity.raw * 100).toFixed(2));
-                if (fd.debtToEquity && isNum(fd.debtToEquity.raw)) liveFund.debtRatio = Number(fd.debtToEquity.raw.toFixed(2));
-                if (fd.revenueGrowth && isNum(fd.revenueGrowth.raw)) liveFund.revGrowth = Number((fd.revenueGrowth.raw * 100).toFixed(2));
-                if (fd.earningsGrowth && isNum(fd.earningsGrowth.raw)) {{ liveFund.epsGrowthQ = Number((fd.earningsGrowth.raw * 100).toFixed(2)); liveFund.epsGrowthY = liveFund.epsGrowthQ; }}
-                if (sd.dividendYield && isNum(sd.dividendYield.raw)) {{
-                  var dyRaw = sd.dividendYield.raw;
-                  liveFund.divYield = Number((dyRaw < 0.25 ? dyRaw * 100 : dyRaw).toFixed(2));
-                }}
-              }}
-            }} catch (e) {{}}
-            break;
-          }}
-        }}
-        return {{ bars: bars, liveFund: liveFund }};
-      }}
-
-      async function searchRemoteTickerDirectory(query) {{
-        var q = String(query || "").trim();
-        if (!q) return [];
-        var up = q.toUpperCase();
-        if (state.liveSearchCache[up]) return state.liveSearchCache[up];
-        var results = [], seen = {{}};
-        try {{
-          var navJson = await fetchWithProxies("https://ac.stock.naver.com/ac?q=" + encodeURIComponent(q) + "&target=stock", false);
-          var items = (navJson && navJson.items) || [];
-          for (var i = 0; i < items.length; i++) {{
-            var it = items[i], cd = String(it.code || "").trim(), nm = String(it.name || "").trim(), tp = String(it.typeCode || "").toUpperCase();
-            if (it.nationCode === "KOR" && /^\d{{6}}$/.test(cd) && !seen[cd]) {{
-              if (/[5789]$/.test(cd) || /우$|우B$|스팩|ETF|ETN|리츠/.test(nm)) continue;
-              seen[cd] = true;
-              results.push({{ ticker: cd, name: nm, searchKeys: (cd + " " + nm).toUpperCase(), market: "KR", indices: [tp.indexOf("KOSDAQ") !== -1 ? "KOSDAQ" : "KOSPI"] }});
-            }}
-          }}
-        }} catch (e) {{}}
-        try {{
-          var yhJson = await fetchWithProxies("https://query2.finance.yahoo.com/v1/finance/search?q=" + encodeURIComponent(q) + "&quotesCount=10&newsCount=0", false);
-          var quotes = (yhJson && yhJson.quotes) || [];
-          for (var j = 0; j < quotes.length; j++) {{
-            var qt = quotes[j];
-            if (qt.quoteType !== "EQUITY") continue;
-            var sym = String(qt.symbol || "").toUpperCase();
-            if (!sym || sym.indexOf(".") !== -1 || seen[sym]) continue;
-            seen[sym] = true;
-            var nmUs = qt.shortname || qt.longname || sym, exch = String(qt.exchange || "").toUpperCase();
-            results.push({{ ticker: sym, name: nmUs, searchKeys: (sym + " " + nmUs).toUpperCase(), market: "US", indices: [exch.indexOf("NMS") !== -1 || exch.indexOf("NAS") !== -1 ? "NASDAQ" : "NYSE"] }});
-          }}
-        }} catch (e) {{}}
-        state.liveSearchCache[up] = results;
-        return results;
-      }}
-
-      function buildStockFromBarsClientSide(mkt, tk, name, indices, bars, krxBasic, liveFund) {{
-        var lf = liveFund || {{}};
-        var closes = bars.map(function (b) {{ return b.close; }}), highs = bars.map(function (b) {{ return b.high; }}), vols = bars.map(function (b) {{ return b.volume; }});
-        var n = closes.length, price = (krxBasic && krxBasic.price > 0) ? krxBasic.price : closes[n - 1], prev = n >= 2 ? closes[n - 2] : price;
-        var chgPct = (krxBasic && isNum(krxBasic.chgPct)) ? krxBasic.chgPct : (prev > 0 ? ((price - prev) / prev) * 100 : 0);
-        function sma(arr, p) {{ if (arr.length < p) return arr[arr.length - 1]; var s = 0; for (var i = arr.length - p; i < arr.length; i++) s += arr[i]; return s / p; }}
-        var ma50 = sma(closes, 50), ma150 = sma(closes, 150), ma200 = sma(closes, 200);
-        var ma200Prev = closes.length >= 221 ? sma(closes.slice(0, closes.length - 20), 200) : ma200;
-        var ma200Slope = ma200 - ma200Prev, ma200Gap = ma200 > 0 ? ((price - ma200) / ma200) * 100 : 0;
-        var slice252 = closes.slice(Math.max(0, n - 252)), high52 = Math.max.apply(null, slice252), low52 = Math.min.apply(null, slice252);
-        var bench6m = (window.__MS_DATA__.BENCH && window.__MS_DATA__.BENCH[mkt]) || 0;
-        var ret6m = n >= 126 && closes[n - 126] > 0 ? ((price / closes[n - 126]) - 1) * 100 : 0;
-        var rsRating = Math.max(10, Math.min(99, 50 + (ret6m - bench6m) * 1.1));
-        var pivotSlice = highs.slice(Math.max(0, n - 21), Math.max(1, n - 1)), pivotPrice = pivotSlice.length ? Math.max.apply(null, pivotSlice) : high52;
-        var pivotGap = pivotPrice > 0 ? ((price - pivotPrice) / pivotPrice) * 100 : 0;
-        var volSlice = vols.slice(Math.max(0, n - 21), Math.max(1, n - 1)), avgVol20 = volSlice.length ? (volSlice.reduce(function (a, b) {{ return a + b; }}, 0) / volSlice.length) : 1;
-        var volRatio = avgVol20 > 0 ? (vols[n - 1] / avgVol20) : 1.0;
-
-        var per = isNum(lf.per) ? lf.per : 15.0;
-        var pbr = isNum(lf.pbr) ? lf.pbr : 1.5;
-        var psr = isNum(lf.psr) ? lf.psr : 1.3;
-        var roe = isNum(lf.roe) ? lf.roe : 14.0;
-        var debt = isNum(lf.debtRatio) ? lf.debtRatio : 45.0;
-        var epsQ = isNum(lf.epsGrowthQ) ? lf.epsGrowthQ : 20.0;
-        var epsY = isNum(lf.epsGrowthY) ? lf.epsGrowthY : epsQ;
-        var revG = isNum(lf.revGrowth) ? lf.revGrowth : 14.0;
-        var divY = (isNum(lf.divYield) && lf.divYield >= 0 && lf.divYield <= 20) ? lf.divYield : 1.0;
-        var ocfTtm = isNum(lf.ocfTtm) ? lf.ocfTtm : 2000;
-
-        var eyVal = per > 0 ? Number((100.0 / per).toFixed(2)) : -5.0;
-        var roicVal = roe > 0 ? Number((roe / (1.0 + Math.max(debt, 0) / 220.0)).toFixed(2)) : roe;
-        var pegy = per > 0 ? Number((per / Math.max(Math.max(epsQ, epsY, revG) + divY, 1.0)).toFixed(2)) : 99.0;
-
-        var oPass = (epsQ >= 25) && ((revG >= 15) || (epsY >= 20)) && (roe >= 17) && (rsRating >= 80) && (ocfTtm > 0);
-        var stOneil = oPass ? "PASS" : ((epsQ >= 15 && roe >= 14 && rsRating >= 70) ? "WARN" : "FAIL");
-        var lPass = (per > 0) && (pegy > 0 && pegy <= 1.0) && (debt <= 80) && (ocfTtm > 0);
-        var stLynch = lPass ? "PASS" : ((per > 0 && pegy > 0 && pegy <= 1.3 && debt <= 90) ? "WARN" : "FAIL");
-        var tChecks = [price > ma150, price > ma200, ma150 > ma200, ma200Slope > 0, ma50 > ma150, price > ma50, price >= low52 * 1.25, price >= high52 * 0.75];
-        var trendScore = tChecks.filter(Boolean).length;
-        var mPass = (trendScore >= 7) && (ma50 > ma150 && ma150 > ma200) && (ma200Slope > 0);
-        var stMiner = mPass ? "PASS" : ((trendScore >= 5 && price > ma50) ? "WARN" : "FAIL");
-        var rPass = (-2.0 <= pivotGap && pivotGap <= 10.0) && (volRatio >= 1.5) && (price > ma50);
-        var stLiver = rPass ? "PASS" : ((-5.0 <= pivotGap && pivotGap <= 12.0 && volRatio >= 1.15) ? "WARN" : "FAIL");
-        var fPass = (psr > 0 && psr <= 1.5) && (debt <= 80) && (ocfTtm > 0) && (ma200Gap >= -10.0);
-        var stFisher = fPass ? "PASS" : ((psr > 0 && psr <= 2.2 && debt <= 85 && ocfTtm > 0 && ma200Gap >= -15.0) ? "WARN" : "FAIL");
-        var gPass = (eyVal >= 8.0) && (roicVal >= 15.0) && (debt <= 80) && (ocfTtm > 0);
-        var stGreen = gPass ? "PASS" : ((eyVal >= 6.0 && roicVal >= 11.0 && debt <= 90 && ocfTtm > 0) ? "WARN" : "FAIL");
-
-        var statuses = {{ oneil: stOneil, lynch: stLynch, minervini: stMiner, livermore: stLiver, fisher: stFisher, greenblatt: stGreen }};
-        var passCnt = Object.keys(statuses).filter(function (k) {{ return statuses[k] === "PASS"; }}).length;
-        return {{
-          id: mkt + ":" + tk, market: mkt, exchange: indices[0] || (mkt === "KR" ? "KOSPI" : "NASDAQ"), session: mkt === "KR" ? "KRX" : "US",
-          ticker: tk, name: (krxBasic && krxBasic.stockName) ? krxBasic.stockName : name, engName: name, sector: mkt === "KR" ? "KRX 상장보통주" : "US Equities",
-          indices: indices, fetchedAt: window.__MS_DATA__.UPDATED_AT || "실시간", dataComplete: true,
-          price: Number(price.toFixed(2)), changePct: Number(chgPct.toFixed(2)),
-          per: per, pbr: pbr, psr: psr, pegy: pegy, divYield: divY, roe: roe, roic: roicVal, earningsYield: eyVal, debtRatio: debt,
-          epsGrowthQ: epsQ, epsGrowthY: epsY, revGrowth: revG, ocfTtm: ocfTtm, rsRating: Number(rsRating.toFixed(1)),
-          ma50: Number(ma50.toFixed(2)), ma150: Number(ma150.toFixed(2)), ma200: Number(ma200.toFixed(2)),
-          ma200Slope: Number(ma200Slope.toFixed(4)), ma200GapPct: Number(ma200Gap.toFixed(2)), high52w: Number(high52.toFixed(2)), low52w: Number(low52.toFixed(2)),
-          volW: 4.5, volM: 7.5, pivotPrice: Number(pivotPrice.toFixed(2)), pivotGapPct: Number(pivotGap.toFixed(2)),
-          volRatio: Number(volRatio.toFixed(2)), trendScore: trendScore, statuses: statuses, passCount: passCnt, pipelineStage: passCnt
-        }};
-      }}
-
-      async function openStockByTickerOrQuery(tickerOrQuery, mktHint, nameHint) {{
+      function openStockByTickerOrQuery(tickerOrQuery, mktHint, nameHint) {{
         var q = String(tickerOrQuery || "").trim();
         if (!q) return;
         var dd = document.getElementById("search-dropdown");
@@ -1227,48 +1130,8 @@ full_html = f"""<!DOCTYPE html>
         var loadedAll = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
         var hit = loadedAll.find(function (x) {{ return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up; }});
         if (hit) {{ state.market = hit.market; state.selectedStock = hit; renderMain(); if (state.ai.open) renderAiDrawer(); return; }}
-
-        var dirList = window.__MS_DATA__.DIR || [];
-        var dirItem = dirList.find(function (x) {{ return x.ticker.toUpperCase() === up || x.name.toUpperCase() === up; }}) || dirList.find(function (x) {{ return String(x.searchKeys || "").indexOf(up) !== -1; }});
-        if (!dirItem && !/^\d{{6}}$/.test(up) && !/^[A-Z0-9.-]{{1,6}}$/.test(up)) {{
-          var mainRootPre = document.getElementById("main-root");
-          if (mainRootPre) mainRootPre.innerHTML = "<div class=\\"p-12 text-center fv-card rounded-2xl text-sm fv-up font-bold\\">🔍 '" + esc(q) + "' 종목코드 실시간 탐색 중...</div>";
-          var remoteHits = await searchRemoteTickerDirectory(q);
-          if (remoteHits && remoteHits.length > 0) dirItem = remoteHits[0];
-        }}
-
-        var targetTk = dirItem ? dirItem.ticker : up;
-        var targetName = nameHint || (dirItem ? dirItem.name : q);
-        var isKr = (mktHint === "KR") || (dirItem && dirItem.market === "KR") || /^\d{{6}}$/.test(targetTk) || /[가-힣]/.test(q);
-        var targetMkt = isKr ? "KR" : "US";
-        var targetIndices = dirItem ? dirItem.indices : (isKr ? ["KOSPI"] : ["NASDAQ"]);
-
-        var mainRoot = document.getElementById("main-root");
-        if (mainRoot) mainRoot.innerHTML = "<div class=\\"p-12 text-center fv-card rounded-2xl space-y-2\\"><div class=\\"text-sm fv-up font-bold\\">⏳ '" + esc(targetName) + " (" + esc(targetTk) + ")' " + (isKr ? "KRX 정규장 시세·재무제표" : "미국 시세·재무제표") + " 수집 및 5대 대가 정밀진단 중...</div><div class=\\"text-xs fv-text-muted\\">완료 즉시 리포트가 열립니다.</div></div>";
-
-        var bars = null, krxBasic = null, liveFund = {{}};
-        if (isKr && /^\d{{6}}$/.test(targetTk)) {{
-          var navRes = await fetchNaverKrBarsAndKrxPrice(targetTk);
-          bars = navRes.bars; krxBasic = navRes.krxBasic; liveFund = navRes.liveFund || {{}};
-          if (!bars) {{
-            var s1 = (targetIndices.indexOf("KOSDAQ") !== -1) ? ".KQ" : ".KS", s2 = s1 === ".KQ" ? ".KS" : ".KQ";
-            var yh1 = await fetchYahooBarsAndFundViaCors(targetTk + s1);
-            bars = yh1.bars || (await fetchYahooBarsAndFundViaCors(targetTk + s2)).bars;
-          }}
-        }} else {{
-          var yhUs = await fetchYahooBarsAndFundViaCors(targetTk);
-          bars = yhUs.bars; liveFund = yhUs.liveFund || {{}};
-        }}
-
-        if (bars && bars.length >= 15) {{
-          window.__MS_DATA__.BARS[targetTk.toUpperCase()] = bars;
-          var newRec = buildStockFromBarsClientSide(targetMkt, targetTk.toUpperCase(), targetName, targetIndices, bars, krxBasic, liveFund);
-          state.stocksByMarket[targetMkt].unshift(newRec);
-          state.market = targetMkt; state.selectedStock = newRec;
-          renderMain(); if (state.ai.open) renderAiDrawer();
-        }} else if (mainRoot) {{
-          mainRoot.innerHTML = "<div class=\\"p-10 text-center fv-card rounded-2xl space-y-3\\"><div class=\\"text-sm font-bold fv-down\\">⚠ '" + esc(targetName) + " (" + esc(targetTk) + ")'의 일봉 시세를 가져오지 못했습니다.</div><div><button type=\\"button\\" data-action=\\"back-to-list\\" class=\\"px-4 py-2 rounded-xl fv-sub fv-text-main text-xs font-bold\\">← 목록으로 돌아가기</button></div></div>";
-        }}
+        var root = document.getElementById("main-root");
+        if (root) root.innerHTML = "<div class=\\"p-10 text-center fv-card rounded-2xl text-sm font-bold\\">'" + esc(nameHint || q) + "' 은(는) 아직 불러오지 않은 종목입니다. 화면 맨 위 '종목 추가 조회' 칸에 입력하고 Enter를 눌러 주세요.</div>";
       }}
 
       // =========================================================
@@ -1288,12 +1151,13 @@ full_html = f"""<!DOCTYPE html>
 
       function buildMetricCardsHtml(stock) {{
         var cards = [];
+        var pbrTxt = isNum(stock.pbr) ? stock.pbr.toFixed(2) : "N/A";
         var perValid = stock.per > 0, perGood = perValid && stock.per <= 20;
         cards.push(renderMetricCardWithTooltip({{
-          title: "PER / PBR", displayVal: (perValid ? stock.per.toFixed(1) : "N/A") + " / " + stock.pbr.toFixed(2),
-          tipHeader: "PER " + (perValid ? stock.per.toFixed(1) + "배" : "적자") + " · PBR " + stock.pbr.toFixed(2) + "배",
-          tipCompare: perValid ? ("가치주 기준(PER ≤20배) 대비 " + (stock.per <= 20 ? "낮음 (저평가)" : "높음 (성장프리미엄 반영)")) : "순이익 적자로 PER 산출 불가",
-          fitType: perGood ? "GOOD" : (perValid ? "WARN" : "BAD"), tipVerdict: perGood ? "● 밸류에이션 매력 높음 (투자 적합)" : (perValid ? "▲ 고성장주 여부 병행 확인 필요" : "✕ 적자 기업 (피터 린치 부적합)")
+          title: "PER / PBR", displayVal: (perValid ? stock.per.toFixed(1) : "N/A") + " / " + pbrTxt,
+          tipHeader: "PER " + (perValid ? stock.per.toFixed(1) + "배" : (stock.isLoss ? "적자" : "N/A")) + " · PBR " + pbrTxt,
+          tipCompare: perValid ? ("가치주 기준(PER ≤20배) 대비 " + (stock.per <= 20 ? "낮음 (저평가)" : "높음 (성장프리미엄 반영)")) : (stock.isLoss ? "순이익 적자로 PER 산출 불가" : "이익 데이터 없음"),
+          fitType: perGood ? "GOOD" : (perValid ? "WARN" : "BAD"), tipVerdict: perGood ? "● 밸류에이션 매력 높음 (투자 적합)" : (perValid ? "▲ 고성장주 여부 병행 확인 필요" : (stock.isLoss ? "✕ 적자 기업 (피터 린치 부적합)" : "✕ 데이터 없음"))
         }}));
 
         if (state.slot5Master === "greenblatt") {{
@@ -1325,11 +1189,11 @@ full_html = f"""<!DOCTYPE html>
           fitType: pegyGood ? "GOOD" : (pegyWarn ? "WARN" : "BAD"), tipVerdict: pegyGood ? "● 피터 린치 GARP 기준 적합" : (pegyWarn ? "▲ 주의 구간 (1.3 이하)" : "✕ 피터 린치 기준 부적합")
         }}));
 
-        var roeGood = stock.roe >= 17 && stock.debtRatio <= 80, roeWarn = stock.roe >= 12 && stock.debtRatio <= 100;
+        var roeGood = stock.roe >= 17 && isNum(stock.debtRatio) && stock.debtRatio <= 80, roeWarn = stock.roe >= 12 && isNum(stock.debtRatio) && stock.debtRatio <= 100;
         cards.push(renderMetricCardWithTooltip({{
           title: "ROE / 부채비율", displayVal: fmtPct(stock.roe, false) + " / " + fmtPct(stock.debtRatio, false),
           tipHeader: "ROE " + fmtPct(stock.roe, false) + " · 부채비율 " + fmtPct(stock.debtRatio, false),
-          tipCompare: "오닐 ROE 기준(≥17%) " + (stock.roe >= 17 ? "충족" : "미달") + " · 부채 기준(≤80%) " + (stock.debtRatio <= 80 ? "안정" : "높음"),
+          tipCompare: "오닐 ROE 기준(≥17%) " + (stock.roe >= 17 ? "충족" : "미달") + " · 부채 기준(≤80%) " + (!isNum(stock.debtRatio) ? "데이터 없음" : (stock.debtRatio <= 80 ? "안정" : "높음")),
           fitType: roeGood ? "GOOD" : (roeWarn ? "WARN" : "BAD"), tipVerdict: roeGood ? "● 수익성·재무안정성 모두 적합" : (roeWarn ? "▲ 수익성 또는 부채 일부 보완 필요" : "✕ 자본효율·재무건전성 부적합")
         }}));
 
@@ -1516,8 +1380,8 @@ full_html = f"""<!DOCTYPE html>
               checks: [
                 {{ label: "이익수익률 EY (≥8.0%)", val: fmtPct(s.earningsYield, false), ok: s.earningsYield >= 8.0 }},
                 {{ label: "투하자본수익률 ROIC (≥15.0%)", val: fmtPct(s.roic, false), ok: s.roic >= 15.0 }},
-                {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: s.debtRatio <= 80 }},
-                {{ label: "영업현금흐름 OCF (>0)", val: s.ocfTtm > 0 ? "흑자" : "적자", ok: s.ocfTtm > 0 }}
+                {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) && s.debtRatio <= 80 }},
+                {{ label: "영업현금흐름 OCF (>0)", val: !isNum(s.ocfTtm) ? "N/A" : (s.ocfTtm > 0 ? "흑자" : "적자"), ok: s.ocfTtm > 0 }}
               ]
             }}
           : {{
@@ -1525,8 +1389,8 @@ full_html = f"""<!DOCTYPE html>
               checks: [
                 {{ label: "주가매출비율 PSR (≤1.5배)", val: s.psr > 0 ? s.psr.toFixed(2) + "배" : "N/A", ok: (s.psr > 0 && s.psr <= 1.5) }},
                 {{ label: "200일선 추세 괴리 (≥-10%)", val: fmtPct(s.ma200GapPct, true), ok: s.ma200GapPct >= -10 }},
-                {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: s.debtRatio <= 80 }},
-                {{ label: "영업현금흐름 OCF (>0)", val: s.ocfTtm > 0 ? "흑자" : "적자", ok: s.ocfTtm > 0 }}
+                {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) && s.debtRatio <= 80 }},
+                {{ label: "영업현금흐름 OCF (>0)", val: !isNum(s.ocfTtm) ? "N/A" : (s.ocfTtm > 0 ? "흑자" : "적자"), ok: s.ocfTtm > 0 }}
               ]
             }};
 
@@ -1538,16 +1402,16 @@ full_html = f"""<!DOCTYPE html>
               {{ label: "매출 ≥15% 또는 연간 EPS ≥20%", val: fmtPct(s.revGrowth, true) + " / EPS " + fmtPct(s.epsGrowthY, true), ok: (s.revGrowth >= 15 || s.epsGrowthY >= 20) }},
               {{ label: "자기자본이익률 ROE (≥17%)", val: fmtPct(s.roe, false), ok: s.roe >= 17 }},
               {{ label: "상대강도 RS (≥80)", val: String(Math.round(s.rsRating)), ok: s.rsRating >= 80 }},
-              {{ label: "영업현금흐름 OCF (>0)", val: s.ocfTtm > 0 ? "흑자" : "적자", ok: s.ocfTtm > 0 }}
+              {{ label: "영업현금흐름 OCF (>0)", val: !isNum(s.ocfTtm) ? "N/A" : (s.ocfTtm > 0 ? "흑자" : "적자"), ok: s.ocfTtm > 0 }}
             ]
           }},
           {{
             id: "lynch", step: 2, master: "피터 린치", role: "GARP · 저평가 재무건전", status: st.lynch,
             checks: [
-              {{ label: "배당포함 PEGY (≤1.0)", val: s.pegy < 50 ? s.pegy.toFixed(2) : "N/A", ok: (s.pegy > 0 && s.pegy <= 1.0) }},
-              {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: s.debtRatio <= 80 }},
-              {{ label: "PER (>0)", val: s.per > 0 ? s.per.toFixed(1) + "배" : "적자(N/A)", ok: s.per > 0 }},
-              {{ label: "영업현금흐름 OCF (>0)", val: s.ocfTtm > 0 ? "흑자" : "적자", ok: s.ocfTtm > 0 }}
+              {{ label: "배당포함 PEGY (≤1.0)", val: isNum(s.pegy) && s.pegy < 50 ? s.pegy.toFixed(2) : "N/A", ok: (s.pegy > 0 && s.pegy <= 1.0) }},
+              {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) && s.debtRatio <= 80 }},
+              {{ label: "PER (>0)", val: s.per > 0 ? s.per.toFixed(1) + "배" : (s.isLoss ? "적자(N/A)" : "N/A"), ok: s.per > 0 }},
+              {{ label: "영업현금흐름 OCF (>0)", val: !isNum(s.ocfTtm) ? "N/A" : (s.ocfTtm > 0 ? "흑자" : "적자"), ok: s.ocfTtm > 0 }}
             ]
           }},
           {{
@@ -1893,9 +1757,9 @@ full_html = f"""<!DOCTYPE html>
         for (var ri = 0; ri < slice.length; ri++) {{
           var s = slice[ri], chgCls = isNum(s.changePct) && s.changePct >= 0 ? "fv-up" : "fv-down", st = s.statuses || {{}}, pCnt = getDynamicPassCount(s);
           var col5ValHtml = s5Key === "greenblatt"
-            ? ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (st.greenblatt === "PASS" ? "fv-purple" : "fv-text-muted") + "\\">" + s.earningsYield.toFixed(1) + "% / " + s.roic.toFixed(0) + "%</td>")
+            ? ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (st.greenblatt === "PASS" ? "fv-purple" : "fv-text-muted") + "\\">" + fmtPct(s.earningsYield, false) + " / " + fmtPct(s.roic, false) + "</td>")
             : ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (s.psr > 0 && s.psr <= 1.5 ? "fv-purple" : "fv-text-muted") + "\\">" + (s.psr > 0 ? s.psr.toFixed(2) : "N/A") + "</td>");
-          html.push("<tr class=\\"fv-row transition-colors cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\"><td class=\\"px-4 py-3\\"><div class=\\"font-bold fv-text-main\\">" + esc(s.name) + "</div><div class=\\"text-[11px] fv-text-muted\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices.join("/"))) : "") + "</div></td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold fv-text-main\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] font-semibold " + chgCls + "\\">" + fmtPct(s.changePct, true) + "</div></td><td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st[s5Key], dot5Label) + "<span class=\\"ml-1 font-extrabold tabular-nums " + (pCnt >= 3 ? "fv-up" : "fv-text-sub") + "\\">" + pCnt + "/5</span></div></td><td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (isNum(s.rsRating) && s.rsRating >= 80 ? "fv-up" : "fv-text-sub") + "\\">" + Math.round(s.rsRating) + "</td><td class=\\"px-3 py-3 text-right tabular-nums font-bold fv-text-main\\">" + (s.per > 0 ? s.per.toFixed(1) : "N/A") + "</td><td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + (s.pegy < 50 ? s.pegy.toFixed(2) : "N/A") + "</td>" + col5ValHtml + "<td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + fmtPct(s.debtRatio, false) + "</td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"fv-text-main\\">" + fmtPct(s.pivotGapPct, true) + "</div><div class=\\"text-[10px] font-bold " + (s.volRatio >= 1.5 ? "fv-down" : "fv-text-muted") + "\\">" + s.volRatio.toFixed(1) + "x</div></td><td class=\\"px-3 py-3 text-center\\"><button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(s.ticker) + "\\" data-name=\\"" + esc(s.name) + "\\" data-market=\\"" + esc(s.market) + "\\" class=\\"px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 fv-gold text-[11px] font-bold\\">백테스트</button></td></tr>");
+          html.push("<tr class=\\"fv-row transition-colors cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\"><td class=\\"px-4 py-3\\"><div class=\\"font-bold fv-text-main\\">" + esc(s.name) + "</div><div class=\\"text-[11px] fv-text-muted\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices.join("/"))) : "") + "</div></td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold fv-text-main\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] font-semibold " + chgCls + "\\">" + fmtPct(s.changePct, true) + "</div></td><td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st[s5Key], dot5Label) + "<span class=\\"ml-1 font-extrabold tabular-nums " + (pCnt >= 3 ? "fv-up" : "fv-text-sub") + "\\">" + pCnt + "/5</span></div></td><td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (isNum(s.rsRating) && s.rsRating >= 80 ? "fv-up" : "fv-text-sub") + "\\">" + Math.round(s.rsRating) + "</td><td class=\\"px-3 py-3 text-right tabular-nums font-bold fv-text-main\\">" + (s.per > 0 ? s.per.toFixed(1) : "N/A") + "</td><td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + (isNum(s.pegy) && s.pegy < 50 ? s.pegy.toFixed(2) : "N/A") + "</td>" + col5ValHtml + "<td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + fmtPct(s.debtRatio, false) + "</td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"fv-text-main\\">" + fmtPct(s.pivotGapPct, true) + "</div><div class=\\"text-[10px] font-bold " + (s.volRatio >= 1.5 ? "fv-down" : "fv-text-muted") + "\\">" + s.volRatio.toFixed(1) + "x</div></td><td class=\\"px-3 py-3 text-center\\"><button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(s.ticker) + "\\" data-name=\\"" + esc(s.name) + "\\" data-market=\\"" + esc(s.market) + "\\" class=\\"px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 fv-gold text-[11px] font-bold\\">백테스트</button></td></tr>");
         }}
         html.push("</tbody></table></div></section>");
         root.innerHTML = html.join("\\n");
@@ -1926,19 +1790,6 @@ full_html = f"""<!DOCTYPE html>
         }}
         var merged = prefixHits.concat(containsHits).slice(0, 15);
         drawDropdownItems(dd, merged, loadedMap, rawQ);
-        if (merged.length < 3) {{
-          clearTimeout(searchDebounceTimer);
-          searchDebounceTimer = setTimeout(async function () {{
-            var remote = await searchRemoteTickerDirectory(rawQ);
-            if (!remote || remote.length === 0) return;
-            var curVal = (document.getElementById("global-search-input") || {{}}).value || "";
-            if (curVal.trim().toUpperCase() !== query) return;
-            var existSet = {{}}; merged.forEach(function (x) {{ existSet[x.ticker.toUpperCase()] = true; }});
-            var combined = merged.slice();
-            remote.forEach(function (r) {{ if (!existSet[r.ticker.toUpperCase()]) {{ existSet[r.ticker.toUpperCase()] = true; combined.push(r); }} }});
-            drawDropdownItems(dd, combined.slice(0, 15), loadedMap, rawQ);
-          }}, 220);
-        }}
       }}
 
       function drawDropdownItems(dd, items, loadedMap, rawQ) {{
@@ -2279,7 +2130,11 @@ full_html = f"""<!DOCTYPE html>
       searchInp.addEventListener("focus", function (e) {{ if (e.target.value.trim()) renderSearchDropdown(e.target.value); }});
       searchInp.addEventListener("keydown", function (e) {{ if (e.key === "Enter") handleSearchSubmit(); }});
 
-      loadMarket("US").then(function() {{ return loadMarket("KR"); }});
+      loadMarket("US").then(function() {{ return loadMarket("KR"); }}).then(function() {{
+        var id = window.__MS_DATA__.OPEN;
+        var found = state.stocksByMarket.KR.concat(state.stocksByMarket.US).find(function (x) {{ return x.id === id; }});
+        if (found) {{ state.market = found.market; state.selectedStock = found; renderMain(); }}
+      }});
     }})();
   </script>
 </body>

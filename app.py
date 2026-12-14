@@ -401,7 +401,7 @@ def get_global_common_directory():
     return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 5. 실시간 시세 & 재무 데이터 수집 (KRX 고정 + 켄 피셔 & 그린블라트)
+# 5. 실시간 시세 & 재무 데이터 수집
 # =========================================================
 def fetch_naver_kr_realtime(code):
     try:
@@ -744,7 +744,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False)
 
 # =========================================================
-# 7. 프론트엔드 (임박포함 + 단기추세추종 프리셋 + 5번 슬롯 스위칭)
+# 7. 프론트엔드 (줄맞춤 정돈 + 스크롤 테이블 헤더 고정 + 중앙정렬/말풍선)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -756,13 +756,13 @@ full_html = f"""<!DOCTYPE html>
   <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {{
-      --bg-app: #F6F5F0; --bg-header: rgba(246, 245, 240, 0.94); --bg-card: #FFFFFF; --bg-sub: #EFEDE6; --bg-hover: #E7E4DA;
+      --bg-app: #F6F5F0; --bg-header: rgba(246, 245, 240, 0.96); --bg-card: #FFFFFF; --bg-sub: #EFEDE6; --bg-hover: #E7E4DA;
       --border-main: #DCD8CC; --border-strong: #C5C0B2; --text-primary: #111827; --text-secondary: #374151; --text-muted: #6B7280;
       --accent-gold: #D97706; --accent-green: #059669; --accent-red: #DC2626; --accent-blue: #1D4ED8; --accent-purple: #7C3AED;
       --card-shadow: 0 2px 8px rgba(17, 24, 39, 0.04);
     }}
     body.theme-onyx {{
-      --bg-app: #07090D; --bg-header: rgba(7, 9, 13, 0.95); --bg-card: #11151C; --bg-sub: #0B0E14; --bg-hover: #19202B;
+      --bg-app: #07090D; --bg-header: rgba(7, 9, 13, 0.96); --bg-card: #11151C; --bg-sub: #0B0E14; --bg-hover: #19202B;
       --border-main: #2A3241; --border-strong: #3B4659; --text-primary: #F8FAFC; --text-secondary: #CBD5E1; --text-muted: #94A3B8;
       --accent-gold: #F59E0B; --accent-green: #22C55E; --accent-red: #F43F5E; --accent-blue: #38BDF8; --accent-purple: #C084FC;
       --card-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
@@ -772,6 +772,7 @@ full_html = f"""<!DOCTYPE html>
     .fv-header {{ background-color: var(--bg-header); border-bottom: 1px solid var(--border-main); }}
     .fv-card {{ background-color: var(--bg-card); border: 1px solid var(--border-main); box-shadow: var(--card-shadow); }}
     .fv-sub {{ background-color: var(--bg-sub); border: 1px solid var(--border-main); }}
+    .fv-sticky-th {{ background-color: var(--bg-sub); box-shadow: inset 0 -1px 0 var(--border-main); }}
     .fv-input {{ background-color: var(--bg-card); border: 1px solid var(--border-strong); color: var(--text-primary); }}
     .fv-input::placeholder {{ color: var(--text-muted); }}
     .fv-row:hover {{ background-color: var(--bg-hover); }}
@@ -839,7 +840,7 @@ full_html = f"""<!DOCTYPE html>
     </div>
   </header>
 
-  <div class="flex-1 overflow-y-auto">
+  <div id="main-scroll-container" class="flex-1 overflow-y-auto">
     <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4"></main>
     <footer class="max-w-7xl mx-auto px-4 sm:px-6 py-5 mt-2 border-t border-[var(--border-main)] text-[11px] fv-text-muted flex flex-col sm:flex-row justify-between gap-2">
       <span>FitValue Investing · KRX(코스피·코스닥) 정규장 기준 · 다우 · 나스닥 · S&amp;P 500 상장 보통주 AI 검증</span>
@@ -915,7 +916,6 @@ full_html = f"""<!DOCTYPE html>
         return (showPlus && v > 0 ? "+" : "") + v.toFixed(1) + "%";
       }}
 
-      // 단기추세추종(당일 단타·수급 돌파) 판별 함수: 마크 미너비니(추세 정배열) + 제시 리버모어(피벗 돌파 & 거래량 1.2배↑) + 당일 양봉(+0.5%↑)
       function isShortTermTrendMomentum(s) {{
         var st = s.statuses || {{}};
         var trendOk = (st.minervini === "PASS" || st.minervini === "WARN") && (s.price > s.ma50);
@@ -1068,8 +1068,8 @@ full_html = f"""<!DOCTYPE html>
         var trendScore = tChecks.filter(Boolean).length;
         var mPass = (trendScore >= 7) && (ma50 > ma150 && ma150 > ma200) && (ma200Slope > 0);
         var stMiner = mPass ? "PASS" : ((trendScore >= 5 && price > ma50) ? "WARN" : "FAIL");
-        var rPass = (-2.0 <= pivotGap && pivotGap <= 10.0) && (volRatio >= 1.5) && (price > ma50);
-        var stLiver = rPass ? "PASS" : ((-5.0 <= pivotGap && pivotGap <= 12.0 && volRatio >= 1.15) ? "WARN" : "FAIL");
+        var rPass = (-2.0 <= pivotGap && pivotGap <= 10.0) && (vol_ratio >= 1.5) && (price > ma50);
+        var stLiver = rPass ? "PASS" : ((-5.0 <= pivotGap && pivotGap <= 12.0 && vol_ratio >= 1.15) ? "WARN" : "FAIL");
         var fPass = (psr <= 1.5) && (debt <= 80) && (ma200Gap >= -10.0);
         var stFisher = fPass ? "PASS" : ((psr <= 2.2 && ma200Gap >= -15.0) ? "WARN" : "FAIL");
         var gPass = (eyVal >= 8.0) && (roicVal >= 15.0) && (debt <= 80);
@@ -1143,13 +1143,13 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // 9개 투자지표 카드 호버 말풍선
+      // 9개 투자지표 카드 호버 말풍선 (모든 카드 동일한 2줄 높이 고정)
       // =========================================================
       function renderMetricCardWithTooltip(opts) {{
         var fitCls = opts.fitType === "GOOD" ? "fv-up" : (opts.fitType === "WARN" ? "fv-gold" : "fv-down");
-        return "<div class=\\"group relative fv-card hover:border-indigo-500/60 rounded-xl p-3 cursor-help transition-colors\\">" +
-          "<div class=\\"flex items-center justify-between gap-1\\"><span class=\\"text-[10px] " + (opts.titleCls || "fv-text-muted") + "\\">" + esc(opts.title) + "</span><span class=\\"text-[10px] fv-text-muted group-hover:text-indigo-500\\">ⓘ</span></div>" +
-          "<div class=\\"font-bold mt-0.5 truncate " + (opts.valCls || "fv-text-main") + "\\">" + esc(opts.displayVal) + "</div>" +
+        return "<div class=\\"group relative fv-card hover:border-indigo-500/60 rounded-xl p-3 cursor-help transition-colors flex flex-col justify-between\\">" +
+          "<div class=\\"flex items-center justify-between gap-1\\"><span class=\\"text-[10px] whitespace-nowrap truncate " + (opts.titleCls || "fv-text-muted") + "\\">" + esc(opts.title) + "</span><span class=\\"text-[10px] fv-text-muted group-hover:text-indigo-500 shrink-0\\">ⓘ</span></div>" +
+          "<div class=\\"font-bold mt-1 whitespace-nowrap truncate " + (opts.valCls || "fv-text-main") + "\\">" + esc(opts.displayVal) + "</div>" +
           "<div class=\\"hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-2 w-60 p-3 rounded-xl fv-card border-2 border-indigo-500/70 shadow-2xl z-[80] text-[11px] leading-relaxed pointer-events-none whitespace-normal\\">" +
           "<div class=\\"font-extrabold fv-text-main border-b border-[var(--border-main)] pb-1 mb-1.5\\">" + esc(opts.tipHeader) + "</div>" +
           "<div class=\\"fv-text-sub\\">• " + esc(opts.tipCompare) + "</div>" +
@@ -1171,9 +1171,9 @@ full_html = f"""<!DOCTYPE html>
           var eyGood = stock.earningsYield >= 8.0 && stock.roic >= 15.0;
           var eyWarn = stock.earningsYield >= 6.0 && stock.roic >= 11.0;
           cards.push(renderMetricCardWithTooltip({{
-            title: "EY / ROIC (마법공식)", titleCls: "fv-purple font-bold", valCls: "fv-purple",
+            title: "EY / ROIC", titleCls: "fv-purple font-bold", valCls: "fv-purple",
             displayVal: fmtPct(stock.earningsYield, false) + " / " + fmtPct(stock.roic, false),
-            tipHeader: "이익수익률 " + fmtPct(stock.earningsYield, false) + " · ROIC " + fmtPct(stock.roic, false),
+            tipHeader: "마법공식 · EY " + fmtPct(stock.earningsYield, false) + " · ROIC " + fmtPct(stock.roic, false),
             tipCompare: "그린블라트 기준(EY ≥8%, ROIC ≥15%) 대비 " + (eyGood ? "충족 (우량 저평가)" : "미달"),
             fitType: eyGood ? "GOOD" : (eyWarn ? "WARN" : "BAD"), tipVerdict: eyGood ? "● 마법공식 고퀄리티 저평가 적합" : (eyWarn ? "▲ 주의 구간" : "✕ 마법공식 기준 부적합")
           }}));
@@ -1581,7 +1581,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("        <button type=\\"button\\" data-action=\\"back-to-list\\" class=\\"px-3 py-1 rounded-lg text-xs font-bold fv-sub fv-text-sub hover:opacity-80\\">← 목록으로</button>");
         html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-500/15 fv-blue\\">" + esc(stock.market) + " · " + esc(stock.ticker) + "</span>");
         html.push("        <span class=\\"px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/15 fv-up\\">" + passNow + "/5 관왕</span>");
-        html.push("        <button type=\\"button\\" data-action=\\"switch-slot5\\" class=\\"px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-purple-500/15 fv-purple border border-purple-500/35 hover:opacity-85\\">" + switchBtnLabel + "</button>");
+        html.push("        <button type=\\"button\\" data-action=\\"switch-slot5\\" class=\\"px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-purple-500/15 fv-purple border border-purple-500/35 hover:opacity-85 whitespace-nowrap\\">" + switchBtnLabel + "</button>");
         html.push("      </div>");
         html.push("      <h2 class=\\"text-xl sm:text-2xl font-extrabold fv-text-main\\">" + esc(stock.name) + "</h2>");
         html.push("      <p class=\\"text-xs fv-text-muted\\">" + esc(stock.indices.join(" · ")) + " · " + esc(stock.sector || "보통주") + " · 기준 " + esc(stock.fetchedAt || "") + " <span class=\\"text-indigo-500 font-semibold ml-1\\">(아래 지표에 마우스를 올리면 해석 말풍선이 표시됩니다)</span></p>");
@@ -1593,7 +1593,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("    </div>");
         html.push("  </div>");
 
-        html.push("  <div class=\\"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs tabular-nums overflow-visible\\">" + buildMetricCardsHtml(stock) + "</div>");
+        html.push("  <div class=\\"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs tabular-nums overflow-visible items-stretch\\">" + buildMetricCardsHtml(stock) + "</div>");
 
         html.push("  <section class=\\"fv-card rounded-2xl overflow-hidden\\">");
         html.push("    <div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex flex-wrap items-center justify-between gap-2 text-xs\\"><div class=\\"flex items-center gap-2\\"><span class=\\"font-extrabold fv-text-main\\">📈 일봉 차트 (FitValue 차트 엔진)</span><span class=\\"px-2 py-0.5 rounded fv-sub text-[11px] fv-text-sub\\">" + esc(tvSym) + "</span></div><div class=\\"flex items-center gap-2\\"><a href=\\"" + tvExtUrl + "\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\" class=\\"px-2.5 py-1 rounded-lg bg-blue-500/15 border border-blue-500/35 fv-blue font-bold\\">TradingView 크게 보기 ↗</a><a href=\\"" + finExtUrl + "\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\" class=\\"px-2.5 py-1 rounded-lg fv-sub fv-text-sub font-bold\\">" + finExtLabel + "</a></div></div>");
@@ -1676,8 +1676,8 @@ full_html = f"""<!DOCTYPE html>
         html.push("  </div>");
 
         var slot5CardDef = s5Key === "greenblatt"
-          ? {{ k: "greenblatt", step: "5단계 · 마법공식", name: "조엘 그린블라트", sub: "자본효율성(ROIC)과 이익수익률이 높은 우량주", rule: "EY≥8% · ROIC≥15% · 부채≤80%", cnt: cSlot5, pipeStage: "5", ring: "ring-2 ring-teal-500 border-teal-500 bg-teal-500/10", badge: "fv-purple", switchLabel: "⇄ 켄 피셔" }}
-          : {{ k: "fisher", step: "5단계 · PSR", name: "켄 피셔", sub: "매출 대비 저평가 슈퍼스톡 가치추세주", rule: "PSR≤1.5배 · 200일선≥-10% · OCF 흑자", cnt: cSlot5, pipeStage: "5", ring: "ring-2 ring-purple-500 border-purple-500 bg-purple-500/10", badge: "fv-purple", switchLabel: "⇄ 그린블라트" }};
+          ? {{ k: "greenblatt", step: "5단계·마법공식", name: "조엘 그린블라트", sub: "자본효율성(ROIC)과 이익수익률이 높은 우량주", rule: "EY≥8% · ROIC≥15% · 부채≤80%", cnt: cSlot5, pipeStage: "5", ring: "ring-2 ring-teal-500 border-teal-500 bg-teal-500/10", badge: "fv-purple", switchLabel: "⇄피셔" }}
+          : {{ k: "fisher", step: "5단계·PSR", name: "켄 피셔", sub: "매출 대비 저평가 슈퍼스톡 가치추세주", rule: "PSR≤1.5배 · 200일선≥-10% · OCF 흑자", cnt: cSlot5, pipeStage: "5", ring: "ring-2 ring-purple-500 border-purple-500 bg-purple-500/10", badge: "fv-purple", switchLabel: "⇄그린블라트" }};
 
         var cards = [
           {{ k: "oneil", step: "1단계 · CAN SLIM", name: "윌리엄 오닐", sub: "실적이 폭발하는 시장 최강 주도주", rule: "EPS≥25% · 매출≥15% · ROE≥17% · RS≥80", cnt: cOneil, pipeStage: "1", ring: "ring-2 ring-emerald-500 border-emerald-500 bg-emerald-500/10", badge: "fv-up" }},
@@ -1703,7 +1703,7 @@ full_html = f"""<!DOCTYPE html>
           var displayCnt = state.filterMode === "COMBO" ? c.cnt : pipeCnt;
           var actionAttr = state.filterMode === "COMBO" ? ("data-action=\\"toggle-combo\\" data-key=\\"" + c.k + "\\"") : ("data-action=\\"set-stage\\" data-stage=\\"" + c.pipeStage + "\\"");
           html.push("    <div " + actionAttr + " role=\\"button\\" tabindex=\\"0\\" class=\\"cursor-pointer text-left rounded-xl p-3.5 transition-all flex flex-col justify-between " + (isCardActive ? ("fv-card " + c.ring) : "fv-sub hover:opacity-90") + "\\">");
-          html.push("      <div><div class=\\"flex items-center gap-2\\">" + getMasterAvatarSvg(c.k, "w-9 h-9") + "<div class=\\"min-w-0 flex-1\\"><div class=\\"flex items-center justify-between gap-1\\"><span class=\\"text-[10px] font-bold " + c.badge + "\\">" + c.step + "</span>" + (c.switchLabel ? ("<button type=\\"button\\" data-action=\\"switch-slot5\\" class=\\"px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 fv-purple text-[9px] font-extrabold\\">" + c.switchLabel + "</button>") : ("<span class=\\"text-[10px] font-bold " + (isCardActive ? "fv-up" : "fv-text-muted") + "\\">" + (isCardActive ? "✓" : "□") + "</span>")) + "</div><div class=\\"text-sm font-extrabold fv-text-main truncate\\">" + c.name + "</div></div></div><div class=\\"text-[11px] fv-text-sub mt-2 leading-snug\\">" + c.sub + "</div><div class=\\"text-[10px] fv-text-muted mt-1\\">" + c.rule + "</div></div>");
+          html.push("      <div><div class=\\"flex items-center gap-2\\">" + getMasterAvatarSvg(c.k, "w-9 h-9") + "<div class=\\"min-w-0 flex-1\\"><div class=\\"flex items-center justify-between gap-1 flex-nowrap\\"><span class=\\"text-[10px] font-bold whitespace-nowrap truncate " + c.badge + "\\">" + c.step + "</span>" + (c.switchLabel ? ("<button type=\\"button\\" data-action=\\"switch-slot5\\" class=\\"px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 fv-purple text-[9px] font-extrabold whitespace-nowrap shrink-0\\">" + c.switchLabel + "</button>") : ("<span class=\\"text-[10px] font-bold shrink-0 " + (isCardActive ? "fv-up" : "fv-text-muted") + "\\">" + (isCardActive ? "✓" : "□") + "</span>")) + "</div><div class=\\"text-sm font-extrabold fv-text-main truncate mt-0.5\\">" + c.name + "</div></div></div><div class=\\"text-[11px] fv-text-sub mt-2 leading-snug\\">" + c.sub + "</div><div class=\\"text-[10px] fv-text-muted mt-1\\">" + c.rule + "</div></div>");
           html.push("      <div class=\\"mt-2.5 pt-2 border-t border-[var(--border-main)] flex items-baseline justify-between tabular-nums\\"><span class=\\"text-[11px] fv-text-muted\\">" + (state.filterMode === "COMBO" ? "단독 통과" : "누적 통과") + "</span><span class=\\"text-lg font-extrabold fv-text-main\\">" + displayCnt.toLocaleString() + "<span class=\\"text-xs font-normal fv-text-muted ml-0.5\\">개</span></span></div>");
           html.push("    </div>");
         }}
@@ -1738,16 +1738,34 @@ full_html = f"""<!DOCTYPE html>
         html.push("</section>");
 
         var col5Header = s5Key === "greenblatt" ? "EY/ROIC" : "PSR";
+        var col5TooltipTitle = s5Key === "greenblatt" ? "조엘 그린블라트 마법공식 지표" : "켄 피셔 PSR 지표";
+        var col5TooltipBody = s5Key === "greenblatt"
+          ? "• EY(이익수익률): 기업가치 대비 영업이익률 (≥8% 통과)\\n• ROIC(투하자본수익률): 실제 영업자본 수익성 (≥15% 통과)"
+          : "• PSR(주가매출비율): 시가총액 ÷ 연간 매출액 (≤1.5배 통과)";
         var dot5Label = s5Key === "greenblatt" ? "그" : "피";
-        html.push("<section class=\\"fv-card rounded-2xl overflow-hidden\\">");
-        html.push("  <div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex flex-wrap items-center justify-between gap-2 text-xs\\"><div class=\\"font-bold fv-text-main\\">스크리닝 결과 <span class=\\"fv-up tabular-nums\\">" + filtered.length.toLocaleString() + "</span>개 보통주</div><div class=\\"fv-text-muted\\">종목을 클릭하면 5대 대가 정밀 진단 리포트와 차트가 열립니다.</div></div>");
+
+        html.push("<section class=\\"fv-card rounded-2xl overflow-visible\\">");
+        html.push("  <div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex flex-wrap items-center justify-between gap-2 text-xs\\"><div class=\\"font-bold fv-text-main\\">스크리닝 결과 <span class=\\"fv-up tabular-nums\\">" + filtered.length.toLocaleString() + "</span>개 보통주</div><div class=\\"fv-text-muted\\">아래로 스크롤해도 상단 항목 헤더가 고정됩니다 · 종목 클릭 시 정밀진단</div></div>");
         var slice = filtered.slice(0, state.visibleLimit);
-        html.push("  <div class=\\"overflow-x-auto\\"><table class=\\"w-full text-left border-collapse text-xs\\"><thead class=\\"fv-sub fv-text-muted border-b border-[var(--border-main)]\\"><tr><th class=\\"px-4 py-3 cursor-pointer\\" data-action=\\"sort\\" data-key=\\"name\\">종목</th><th class=\\"px-3 py-3 text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"price\\">현재가 (KRX)</th><th class=\\"px-3 py-3 text-center cursor-pointer\\" data-action=\\"sort\\" data-key=\\"passCount\\">5대 대가 (오·린·미·리·" + dot5Label + ")</th><th class=\\"px-3 py-3 text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"rsRating\\">RS</th><th class=\\"px-3 py-3 text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"per\\">PER</th><th class=\\"px-3 py-3 text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pegy\\">PEGY</th><th class=\\"px-3 py-3 text-right cursor-pointer fv-purple\\" data-action=\\"sort\\" data-key=\\"" + (s5Key === "greenblatt" ? "roic" : "psr") + "\\">" + col5Header + "</th><th class=\\"px-3 py-3 text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"debtRatio\\">부채비율</th><th class=\\"px-3 py-3 text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pivotGapPct\\">피벗/거래량</th><th class=\\"px-3 py-3 text-center\\">도구</th></tr></thead><tbody class=\\"divide-y divide-[var(--border-main)]\\">");
+        html.push("  <div class=\\"overflow-x-auto overflow-y-visible\\"><table class=\\"w-full text-left border-collapse text-xs\\">");
+        html.push("    <thead><tr>");
+        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-4 py-3 fv-text-muted font-bold cursor-pointer\\" data-action=\\"sort\\" data-key=\\"name\\">종목</th>");
+        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"price\\">현재가 (KRX)</th>");
+        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center cursor-pointer\\" data-action=\\"sort\\" data-key=\\"passCount\\">5대 대가 (오·린·미·리·" + dot5Label + ")</th>");
+        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"rsRating\\">RS</th>");
+        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"per\\">PER</th>");
+        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pegy\\">PEGY</th>");
+        html.push("      <th class=\\"group sticky top-0 z-30 fv-sticky-th px-3 py-3 font-extrabold text-center cursor-help fv-purple\\" data-action=\\"sort\\" data-key=\\"" + (s5Key === "greenblatt" ? "roic" : "psr") + "\\"><span class=\\"inline-flex items-center justify-center gap-1\\">" + col5Header + " <span class=\\"text-[10px] opacity-75\\">ⓘ</span></span><div class=\\"hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-1 w-64 p-3 rounded-xl fv-card border-2 border-purple-500/70 shadow-2xl z-[90] text-[11px] font-normal text-left leading-relaxed pointer-events-none whitespace-normal\\"><div class=\\"font-extrabold fv-purple border-b border-[var(--border-main)] pb-1 mb-1\\">" + esc(col5TooltipTitle) + "</div><div class=\\"fv-text-sub whitespace-pre-line\\">" + esc(col5TooltipBody) + "</div></div></th>");
+        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"debtRatio\\">부채비율</th>");
+        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pivotGapPct\\">피벗/거래량</th>");
+        html.push("      <th class=\\"sticky top-0 z-20 fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center\\">도구</th>");
+        html.push("    </tr></thead>");
+        html.push("    <tbody class=\\"divide-y divide-[var(--border-main)]\\">");
         for (var ri = 0; ri < slice.length; ri++) {{
           var s = slice[ri], chgCls = isNum(s.changePct) && s.changePct >= 0 ? "fv-up" : "fv-down", st = s.statuses || {{}}, pCnt = getDynamicPassCount(s);
           var col5ValHtml = s5Key === "greenblatt"
-            ? ("<td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (st.greenblatt === "PASS" ? "fv-purple" : "fv-text-muted") + "\\">" + s.earningsYield.toFixed(1) + "% / " + s.roic.toFixed(0) + "%</td>")
-            : ("<td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (s.psr > 0 && s.psr <= 1.5 ? "fv-purple" : "fv-text-muted") + "\\">" + (s.psr > 0 ? s.psr.toFixed(2) : "N/A") + "</td>");
+            ? ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (st.greenblatt === "PASS" ? "fv-purple" : "fv-text-muted") + "\\">" + s.earningsYield.toFixed(1) + "% / " + s.roic.toFixed(0) + "%</td>")
+            : ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (s.psr > 0 && s.psr <= 1.5 ? "fv-purple" : "fv-text-muted") + "\\">" + (s.psr > 0 ? s.psr.toFixed(2) : "N/A") + "</td>");
           html.push("<tr class=\\"fv-row transition-colors cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\"><td class=\\"px-4 py-3\\"><div class=\\"font-bold fv-text-main\\">" + esc(s.name) + "</div><div class=\\"text-[11px] fv-text-muted\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices.join("/"))) : "") + "</div></td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold fv-text-main\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] font-semibold " + chgCls + "\\">" + fmtPct(s.changePct, true) + "</div></td><td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st[s5Key], dot5Label) + "<span class=\\"ml-1 font-extrabold tabular-nums " + (pCnt >= 3 ? "fv-up" : "fv-text-sub") + "\\">" + pCnt + "/5</span></div></td><td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (isNum(s.rsRating) && s.rsRating >= 80 ? "fv-up" : "fv-text-sub") + "\\">" + Math.round(s.rsRating) + "</td><td class=\\"px-3 py-3 text-right tabular-nums font-bold fv-text-main\\">" + (s.per > 0 ? s.per.toFixed(1) : "N/A") + "</td><td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + (s.pegy < 50 ? s.pegy.toFixed(2) : "N/A") + "</td>" + col5ValHtml + "<td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + fmtPct(s.debtRatio, false) + "</td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"fv-text-main\\">" + fmtPct(s.pivotGapPct, true) + "</div><div class=\\"text-[10px] font-bold " + (s.volRatio >= 1.5 ? "fv-down" : "fv-text-muted") + "\\">" + s.volRatio.toFixed(1) + "x</div></td><td class=\\"px-3 py-3 text-center\\"><button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(s.ticker) + "\\" data-name=\\"" + esc(s.name) + "\\" data-market=\\"" + esc(s.market) + "\\" class=\\"px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 fv-gold text-[11px] font-bold\\">백테스트</button></td></tr>");
         }}
         html.push("</tbody></table></div></section>");
@@ -2072,13 +2090,8 @@ full_html = f"""<!DOCTYPE html>
           state.shortTrendMode = !state.shortTrendMode;
           state.comboSelected = {{ oneil: false, lynch: false, minervini: false, livermore: false, fisher: false, greenblatt: false }};
           state.minCrowns = 0;
-          if (state.shortTrendMode) {{
-            state.sortKey = "volRatio";
-            state.sortDir = "desc";
-          }} else {{
-            state.sortKey = "passCount";
-            state.sortDir = "desc";
-          }}
+          state.sortKey = state.shortTrendMode ? "volRatio" : "passCount";
+          state.sortDir = "desc";
           renderMain();
           return;
         }}

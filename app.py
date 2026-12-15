@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -334,10 +335,13 @@ def get_global_common_directory():
     return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 4. 실시간 시세 & 재무 데이터 수집 (현재가 × 시총 연동)
+# 4. 실시간 시세 & 백그라운드 재무제표 분리 수집 엔진
 # =========================================================
 UA = {"User-Agent": "Mozilla/5.0"}
-FUND_TTL = 3600 * 6
+FUND_TTL = 3600 * 24          # 재무제표: 하루
+HIST_TTL = 3600 * 6           # 과거 일봉: 6시간
+QUOTE_TTL = 20                # 현재가: 20초
+FUND_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".fund_cache.json")
 
 def num(v):
     if v is None:
@@ -385,9 +389,9 @@ def fetch_naver_kr_realtime(code):
     return {"price": price, "chg_pct": num(data.get("fluctuationsRatio")),
             "date": str(data.get("localTradedAt") or "")[:10], "name": data.get("stockName")}
 
-def fetch_naver_bars(code):
+def fetch_naver_bars(code, count=950, min_rows=30):
     try:
-        url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count=950&requestType=0"
+        url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count={count}&requestType=0"
         r = requests.get(url, headers=UA, timeout=5)
         rows = []
         for item in re.findall(r'data="([^"]+)"', r.text):
@@ -395,7 +399,7 @@ def fetch_naver_bars(code):
             if len(p) >= 6 and len(p[0]) == 8 and (num(p[4]) or 0) > 0:
                 c = num(p[4])
                 rows.append((pd.Timestamp(p[0]), num(p[1]) or c, num(p[2]) or c, num(p[3]) or c, c, num(p[5]) or 0.0))
-        if len(rows) < 30:
+        if len(rows) < min_rows:
             return None
         return pd.DataFrame(rows, columns=["Date", "Open", "High", "Low", "Close", "Volume"]).set_index("Date")
     except Exception:
@@ -526,18 +530,55 @@ def fetch_fundamentals(mkt, code, yf_ticker):
         d["rev_g"] = first_of(growth(t_last(q, "매출액"), t_last(q, "매출액", 4)), d.get("rev_g"))
     return d
 
-def get_fundamentals(cache, mkt, code, yf_ticker):
-    hit = cache.get(yf_ticker)
-    if hit and time.time() - hit[0] < FUND_TTL:
-        return hit[1]
-    d = fetch_fundamentals(mkt, code, yf_ticker)
-    if d.get("rev") is not None or d.get("eps_ttm") is not None:
-        cache[yf_ticker] = (time.time(), d)
-    return d
-
 @st.cache_resource
-def fundamentals_cache():
-    return {}
+def data_store():
+    try:
+        with open(FUND_FILE, encoding="utf-8") as fp:
+            fund = json.load(fp)
+    except Exception:
+        fund = {}
+    return {"fund": fund, "failed": {}, "hist": {}, "lock": threading.Lock(), "worker": None}
+
+def save_funds(store):
+    try:
+        with store["lock"]:
+            text = json.dumps(store["fund"], default=float)
+            with open(FUND_FILE + ".tmp", "w", encoding="utf-8") as fp:
+                fp.write(text)
+            os.replace(FUND_FILE + ".tmp", FUND_FILE)
+    except Exception:
+        pass
+
+def update_fundamentals(store, mkt, code, yf_ticker):
+    try:
+        d = fetch_fundamentals(mkt, code, yf_ticker)
+    except Exception:
+        d = {}
+    with store["lock"]:
+        if d.get("rev") is not None or d.get("eps_ttm") is not None:
+            store["fund"][yf_ticker] = {"at": time.time(), "data": d}
+            store["failed"].pop(yf_ticker, None)
+        else:
+            store["failed"][yf_ticker] = time.time()
+
+def needs_update(store, yf_ticker):
+    hit = store["fund"].get(yf_ticker)
+    if hit and time.time() - hit["at"] < FUND_TTL:
+        return False
+    return time.time() - store["failed"].get(yf_ticker, 0) > 600
+
+def start_fund_worker(store, items):
+    todo = [(m, u[1], u[0]) for m, u in items if needs_update(store, u[0])]
+    if not todo or (store["worker"] and store["worker"].is_alive()):
+        return
+    def run():
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for n, _ in enumerate(ex.map(lambda x: update_fundamentals(store, *x), todo), 1):
+                if n % 10 == 0:
+                    save_funds(store)
+        save_funds(store)
+    store["worker"] = threading.Thread(target=run, daemon=True)
+    store["worker"].start()
 
 def compute_ratios(mkt, price, d):
     mcap = None
@@ -623,6 +664,8 @@ def evaluate_stock_record(mkt, tk, name, indices, sector, df, bench_ret_6m, fund
         price = naver_rt["price"]
         if naver_rt.get("chg_pct") is not None:
             chg_pct = naver_rt["chg_pct"]
+        if naver_rt.get("name"):
+            name = str(naver_rt["name"]).strip()
     session_tag = "KRX" if mkt == "KR" else "US"
 
     bars = [
@@ -830,32 +873,70 @@ def six_month_return(df):
         return 0.0
     return (float(df["Close"].iloc[-1]) / float(df["Close"].iloc[-126]) - 1) * 100
 
-def load_one(cache, mkt, item):
-    yf_t, tk = item[0], item[1]
-    rt = fetch_naver_kr_realtime(tk) if mkt == "KR" else None
-    bars = fetch_naver_bars(tk) if mkt == "KR" else None
-    return get_fundamentals(cache, mkt, tk, yf_t), rt, bars
+def yf_download(tickers, period):
+    try:
+        return yf.download(tickers, period=period, group_by="ticker", threads=True, progress=False, auto_adjust=True)
+    except Exception:
+        return None
 
-@st.cache_data(ttl=300, show_spinner="시세·재무제표를 수집하는 중입니다 (첫 실행은 몇 분 걸릴 수 있습니다)")
+def load_history(store, items):
+    want = [(m, u[0], u[1]) for m, u in items] + [("US", "^KS11", "^KS11"), ("US", "^GSPC", "^GSPC")]
+    todo = [w for w in want if w[1] not in store["hist"] or time.time() - store["hist"][w[1]][0] > HIST_TTL]
+    if todo:
+        kr = [w for w in todo if w[0] == "KR"]
+        with ThreadPoolExecutor(max_workers=16) as ex:
+            got = {w[1]: df for w, df in zip(kr, ex.map(lambda w: fetch_naver_bars(w[2]), kr))}
+        rest = [w[1] for w in todo if got.get(w[1]) is None]
+        if rest:
+            raw = yf_download(rest, "4y")
+            got.update({t: yf_bars(raw, t) for t in rest})
+        for t, df in got.items():
+            if df is not None and len(df):
+                store["hist"][t] = (time.time(), df)
+    return {w[1]: store["hist"][w[1]][1] for w in want if w[1] in store["hist"]}
+
+@st.cache_data(ttl=QUOTE_TTL, show_spinner="실시간 현재가를 불러오는 중입니다...")
+def load_quotes(items):
+    kr = [u for m, u in items if m == "KR"]
+    with ThreadPoolExecutor(max_workers=24) as ex:
+        rts = ex.map(lambda u: fetch_naver_kr_realtime(u[1]), kr)
+        bars = ex.map(lambda u: fetch_naver_bars(u[1], count=5, min_rows=1), kr)
+        rts, bars = list(rts), list(bars)
+    recent = {u[0]: df for u, df in zip(kr, bars) if df is not None}
+    rest = [u[0] for m, u in items if u[0] not in recent]
+    if rest:
+        raw = yf_download(rest, "5d")
+        for t in rest:
+            df = yf_bars(raw, t)
+            if df is not None and len(df):
+                recent[t] = df
+    now_str = (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M:%S KST")
+    return recent, {u[1]: rt for u, rt in zip(kr, rts)}, now_str
+
+def merge_recent(hist, recent):
+    if recent is None:
+        return hist
+    df = pd.concat([hist, recent])
+    df.index = pd.to_datetime(df.index).normalize()
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
 def build_universe(items):
-    cache = fundamentals_cache()
-    now_str = (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
-    yf_tickers = [u[0] for _, u in items] + ["^KS11", "^GSPC"]
-    raw = yf.download(yf_tickers, period="4y", group_by="ticker", threads=True, progress=False, auto_adjust=True)
-    bench_ret = {"KR": six_month_return(yf_bars(raw, "^KS11")), "US": six_month_return(yf_bars(raw, "^GSPC"))}
-
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        loaded = list(ex.map(lambda x: load_one(cache, *x), items))
+    store = data_store()
+    hist = load_history(store, items)
+    recent, quotes, now_str = load_quotes(items)
+    bench_ret = {"KR": six_month_return(hist.get("^KS11")), "US": six_month_return(hist.get("^GSPC"))}
 
     stocks_by_mkt, bars_by_ticker, errors = {"KR": [], "US": []}, {}, []
-    for (mkt, u), (fund, rt, nbars) in zip(items, loaded):
+    for mkt, u in items:
         yf_t, tk, name, idxs, sector = u
         try:
-            df = nbars if nbars is not None else yf_bars(raw, yf_t)
+            df = hist.get(yf_t)
             if df is None or len(df) < 30:
                 errors.append(f"{name}({tk}): 일봉 없음")
                 continue
-            rec, bars = evaluate_stock_record(mkt, tk, name, list(idxs), sector, df, bench_ret[mkt], fund, rt, now_str)
+            fund = (store["fund"].get(yf_t) or {}).get("data", {})
+            rec, bars = evaluate_stock_record(mkt, tk, name, list(idxs), sector, merge_recent(df, recent.get(yf_t)),
+                                              bench_ret[mkt], fund, quotes.get(tk), now_str)
             stocks_by_mkt[mkt].append(rec)
             bars_by_ticker[tk] = bars
         except Exception as e:
@@ -873,7 +954,6 @@ def resolve_query(q, kr_dir, us_dir):
         elif re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,6}", up):
             hit = {"ticker": up.replace(".", "-"), "name": up, "market": "US", "indices": ["NYSE"]}
         else:
-            # 네이버 자동완성 API fallback
             try:
                 r_ac = requests.get("https://ac.stock.naver.com/ac", params={"q": q, "target": "stock"}, headers=UA, timeout=3)
                 for it in (r_ac.json().get("items") or []):
@@ -890,15 +970,14 @@ def resolve_query(q, kr_dir, us_dir):
     return (mkt, (yf_t, tk, hit["name"], tuple(hit["indices"]), hit.get("sector", "상장보통주")))
 
 # =========================================================
-# 6. Query Params 기반 백엔드 조회 및 새로고침 처리 (상단 검은 바 제거)
+# 6. Query Params 기반 백엔드 조회 & 백그라운드 재무 워커 실행
 # =========================================================
 kr_dir, us_dir = get_global_common_directory()
 base_items = tuple((m, (u[0], u[1], u[2], tuple(u[3]), u[4])) for m, lst in (("KR", INITIAL_KR), ("US", INITIAL_US)) for u in lst)
 extra = st.session_state.setdefault("extra", [])
 
 if st.query_params.get("refresh") == "1":
-    build_universe.clear()
-    fundamentals_cache().clear()
+    load_quotes.clear()
     try:
         del st.query_params["refresh"]
     except Exception:
@@ -915,12 +994,22 @@ if query:
         if item not in base_items and item not in extra:
             extra.append(item)
         open_id = f"{item[0]}:{item[1][1]}"
+        if needs_update(data_store(), item[1][0]):
+            update_fundamentals(data_store(), item[0], item[1][1], item[1][0])
+            save_funds(data_store())
 
-stocks_by_mkt, bars_by_ticker, updated_at, bench_ret, load_errors = build_universe(base_items + tuple(extra))
+all_items = base_items + tuple(extra)
+stocks_by_mkt, bars_by_ticker, updated_at, bench_ret, load_errors = build_universe(all_items)
+
+store = data_store()
+start_fund_worker(store, all_items)
+ready_cnt = sum(1 for _, u in all_items if u[0] in store["fund"])
 
 all_recs = stocks_by_mkt["KR"] + stocks_by_mkt["US"]
 missing_names = [r["name"] for r in all_recs if not r["dataComplete"]]
 audit_info = {
+    "readyCount": ready_cnt,
+    "totalCount": len(all_items),
     "missingCount": len(missing_names),
     "missingList": missing_names[:30],
     "loadErrors": load_errors[:10]
@@ -940,7 +1029,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False).replace("</", "<\\/")
 
 # =========================================================
-# 7. 프론트엔드 (통합 검색바 + 스크롤 시 테이블 헤더 정확 고정)
+# 7. 프론트엔드 (통합 UI + 스크롤 시 테이블 헤더 고정 + 개선된 Gemini AI)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -1019,7 +1108,6 @@ full_html = f"""<!DOCTYPE html>
   </script>
 </head>
 <body class="antialiased">
-  <!-- 상단 헤더 (스크롤 시 자연스럽게 위로 올라가며, 테이블 헤더가 상단에 고정됨) -->
   <header class="fv-header">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-2.5">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -1038,12 +1126,11 @@ full_html = f"""<!DOCTYPE html>
           <button id="toggle-ai-btn" type="button" data-action="toggle-ai-drawer" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white transition-all shadow-sm">✨ Gemini AI 질문</button>
           <button id="open-backtest-btn" type="button" data-action="open-portfolio-backtest" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 fv-gold transition-colors">📊 백테스트</button>
           <button id="toggle-guide-btn" type="button" class="hidden sm:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">⚙ 5대 기준</button>
-          <button id="toggle-audit-btn" type="button" data-action="toggle-audit" class="hidden md:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">📋 데이터 점검</button>
-          <button id="hard-refresh-btn" type="button" data-action="hard-refresh" class="px-2.5 py-2 rounded-xl fv-card fv-text-sub hover:opacity-80 transition-colors text-xs font-bold" title="실시간 시세·재무 새로고침">↻ 새로고침</button>
+          <button id="toggle-audit-btn" type="button" data-action="toggle-audit" class="hidden md:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">📋 재무 {ready_cnt}/{len(all_items)}</button>
+          <button id="hard-refresh-btn" type="button" data-action="hard-refresh" class="px-2.5 py-2 rounded-xl fv-card fv-text-sub hover:opacity-80 transition-colors text-xs font-bold" title="현재가 및 백그라운드 재무 반영">↻ 시세갱신</button>
         </div>
       </div>
 
-      <!-- 통합 전종목 검색바 (기존 목록 + 미등록 종목 즉시 서버 조회) -->
       <div id="search-wrapper" class="relative">
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
@@ -1139,9 +1226,6 @@ full_html = f"""<!DOCTYPE html>
         return trendOk && pivotVolOk && intradayAlive;
       }}
 
-      // =========================================================
-      // 통합 검색: 이미 로드된 종목은 즉시 열기, 미등록 종목은 부모 URL ?q= 로 백엔드 직결 조회
-      // =========================================================
       function openStockByTickerOrQuery(tickerOrQuery, mktHint, nameHint) {{
         var q = String(tickerOrQuery || "").trim();
         if (!q) return;
@@ -1193,8 +1277,8 @@ full_html = f"""<!DOCTYPE html>
         cards.push(renderMetricCardWithTooltip({{
           title: "PER / PBR", displayVal: (perValid ? stock.per.toFixed(1) : "N/A") + " / " + pbrTxt,
           tipHeader: "PER " + (perValid ? stock.per.toFixed(1) + "배" : (stock.isLoss ? "적자" : "N/A")) + " · PBR " + pbrTxt,
-          tipCompare: perValid ? ("가치주 기준(PER ≤20배) 대비 " + (stock.per <= 20 ? "낮음 (저평가)" : "높음 (성장프리미엄 반영)")) : (stock.isLoss ? "순이익 적자로 PER 산출 불가" : "이익 데이터 없음"),
-          fitType: perGood ? "GOOD" : (perValid ? "WARN" : "BAD"), tipVerdict: perGood ? "● 밸류에이션 매력 높음 (투자 적합)" : (perValid ? "▲ 고성장주 여부 병행 확인 필요" : (stock.isLoss ? "✕ 적자 기업 (피터 린치 부적합)" : "✕ 데이터 없음"))
+          tipCompare: perValid ? ("가치주 기준(PER ≤20배) 대비 " + (stock.per <= 20 ? "낮음 (저평가)" : "높음 (성장프리미엄 반영)")) : (stock.isLoss ? "순이익 적자로 PER 산출 불가" : "이익 데이터 수집 대기 중"),
+          fitType: perGood ? "GOOD" : (perValid ? "WARN" : "BAD"), tipVerdict: perGood ? "● 밸류에이션 매력 높음 (투자 적합)" : (perValid ? "▲ 고성장주 여부 병행 확인 필요" : (stock.isLoss ? "✕ 적자 기업 (피터 린치 부적합)" : "✕ 데이터 수집 대기 중"))
         }}));
 
         if (state.slot5Master === "greenblatt") {{
@@ -1213,12 +1297,12 @@ full_html = f"""<!DOCTYPE html>
             title: "PSR (피셔)", titleCls: "fv-purple font-bold", valCls: "fv-purple",
             displayVal: psrValid ? (stock.psr.toFixed(2) + "배") : "N/A",
             tipHeader: "PSR (피셔) : " + (psrValid ? stock.psr.toFixed(2) + "배" : "N/A"),
-            tipCompare: psrValid ? ("켄 피셔 기준(≤1.5배) 대비 " + (psrGood ? "낮음 (저평가 구간)" : "높음 (" + (stock.psr - 1.5).toFixed(2) + "배 초과)")) : "매출 데이터 부족",
+            tipCompare: psrValid ? ("켄 피셔 기준(≤1.5배) 대비 " + (psrGood ? "낮음 (저평가 구간)" : "높음 (" + (stock.psr - 1.5).toFixed(2) + "배 초과)")) : "매출 데이터 수집 대기 중",
             fitType: psrGood ? "GOOD" : (psrWarn ? "WARN" : "BAD"), tipVerdict: psrGood ? "● 켄 피셔 슈퍼스톡 기준 적합" : (psrWarn ? "▲ 주의 구간 (2.2배 이하)" : "✕ 켄 피셔 기준 부적합")
           }}));
         }}
 
-        var pegyValid = stock.pegy > 0 && stock.pegy < 50, pegyGood = pegyValid && stock.pegy <= 1.0, pegyWarn = pegyValid && stock.pegy <= 1.3;
+        var pegyValid = isNum(stock.pegy) && stock.pegy > 0 && stock.pegy < 50, pegyGood = pegyValid && stock.pegy <= 1.0, pegyWarn = pegyValid && stock.pegy <= 1.3;
         cards.push(renderMetricCardWithTooltip({{
           title: "PEGY / 배당", displayVal: (pegyValid ? stock.pegy.toFixed(2) : "N/A") + " / " + fmtPct(stock.divYield, false),
           tipHeader: "PEGY " + (pegyValid ? stock.pegy.toFixed(2) : "N/A") + " · 배당 " + fmtPct(stock.divYield, false),
@@ -1280,14 +1364,15 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // 2단계 하이브리드 Gemini AI 라우터
+      // 2단계 하이브리드 Gemini AI 라우터 (app (2).py 검증 로직 적용)
       // =========================================================
       function detectNeedsExternalResearch(questionText) {{
         if (state.ai.forceResearch) return true;
         var q = String(questionText || "").toLowerCase();
-        var extKeywords = ["납품", "고객사", "공급", "거래처", "밸류체인", "공시", "수주", "계약", "기술", "특허", "제품", "사업", "경쟁사", "점유율", "업황", "뉴스", "전망", "이슈", "모멘텀", "배경", "무슨 회사", "뭐하는 회사", "실적발표", "hbm", "pcb", "ai", "패키징", "파운드리", "클라우드"];
-        for (var i = 0; i < extKeywords.length; i++) if (q.indexOf(extKeywords[i]) !== -1) return true;
-        return false;
+        var external = ["납품", "고객사", "공급", "거래처", "밸류체인", "공시", "수주", "계약", "기술", "특허", "제품", "사업", "경쟁", "점유율", "업황", "뉴스", "전망", "예측", "향후", "앞으로", "움직임", "왜", "급등", "급락", "이슈", "모멘텀", "배경", "회사", "실적발표"];
+        var quant = ["통과", "탈락", "임박", "관왕", "대가", "지표", "손절", "per", "pbr", "psr", "peg", "roe", "roic"];
+        var has = function (w) {{ return q.indexOf(w) !== -1; }};
+        return external.some(has) || !quant.some(has);
       }}
 
       function buildLiveContextSummary() {{
@@ -1320,42 +1405,52 @@ full_html = f"""<!DOCTYPE html>
         state.ai.messages.push({{ role: "user", text: q, modeTag: isStage2 ? "🌐 2단계: 외부 리서치·공시·납품처 확장 분석" : "📊 1단계: 5대 대가 정량·차트 기본 분석" }});
         state.ai.input = ""; state.ai.loading = true; renderAiDrawer();
 
-        var m5Name = state.slot5Master === "greenblatt" ? "조엘 그린블라트" : "켄 피셔";
-        var sysPrompt = !isStage2
-          ? ("당신은 FitValue Investing 플랫폼의 수석 퀀트 애널리스트입니다. [1단계: 사이트 내 5대 투자대가(윌리엄 오닐, 피터 린치, 마크 미너비니, 제시 리버모어, " + m5Name + ") 정량·차트 분석 모드]입니다. 아래 실시간 데이터의 구체적인 수치를 인용해 통과(PASS)·임박(WARN)·탈락(FAIL) 사유와 당일 단기추세추종 포인트를 한국어 불릿으로 1,500자 이내로 서론 없이 간결하게 설명하세요.\\n\\n" + buildLiveContextSummary())
-          : ("당신은 FitValue Investing 플랫폼의 수석 산업·기업 리서치 애널리스트입니다. [2단계: 외부 공시·납품처·기술·밸류체인 확장 리서치 모드]입니다. 기업의 주요 납품업체(고객사), 핵심 기술, 최근 공시·업황 동향을 구체적으로 설명하고 아래 5대 대가 재무 수치와 연결해 한국어 불릿으로 1,600자 이내로 서론 없이 정리하세요.\\n\\n" + buildLiveContextSummary());
+        var today = new Date().toLocaleDateString("ko-KR", {{ timeZone: "Asia/Seoul" }});
+        var s = state.selectedStock;
+        var context = buildLiveContextSummary();
+        if (isStage2 && s) context = context.split("[전체 스캔 종목 요약]")[0];
+        var common = "오늘은 " + today + "입니다. 사용자가 물은 것에만 첫 문장부터 답하고, 묻지 않은 5대 대가 점수는 나열하지 마세요. 확인되지 않은 사실과 숫자는 만들지 말고 '확인 안 됨'이라고 쓰세요. 주가의 방향이나 목표가를 단정하지 말고, 예측을 물으면 상승·하락 시나리오와 각각을 판단할 조건(가격, 거래량, 예정된 일정)을 제시하세요. 한국어로 1,600자 이내.";
+        if (s) common += " 질문에 종목명이 없으면 " + s.name + "(" + s.ticker + ")에 대한 질문입니다.";
+        var sysPrompt = common + (isStage2
+          ? " 공시·납품처·뉴스는 검색 결과에서 확인한 것만 날짜와 함께 쓰세요."
+          : " 아래 데이터의 수치를 인용해 설명하세요. 값이 null이면 데이터 없음입니다.") + "\\n\\n" + context;
+        var noSearchRule = "\\n\\n[중요] 지금은 웹 검색을 사용할 수 없습니다. 납품처, 공시, 뉴스, 최근 동향은 기억으로 답하지 말고 '검색 불가로 확인 안 됨'이라고 쓰세요. 아래 데이터에 있는 수치로 말할 수 있는 것만 답하세요.";
 
-        var fallbackModels = ["gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash"];
-        var lastErrorMsg = "", successReply = "";
-        for (var i = 0; i < fallbackModels.length; i++) {{
-          var endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + fallbackModels[i] + ":generateContent?key=" + encodeURIComponent(key);
-          var reqBody = {{ systemInstruction: {{ parts: [{{ text: sysPrompt }}] }}, contents: [{{ role: "user", parts: [{{ text: q }}] }}], generationConfig: {{ temperature: 0.35, maxOutputTokens: 8192, thinkingConfig: {{ thinkingBudget: 512 }} }} }};
-          if (isStage2) reqBody.tools = [{{ googleSearch: {{}} }}];
-          try {{
-            var res = await _origFetch(endpoint, {{ method: "POST", headers: {{ "Content-Type": "application/json" }}, body: JSON.stringify(reqBody) }});
-            var data = await res.json();
-            if (res.ok) {{
-              var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
-              successReply = parts.map(function (p) {{ return p.text || ""; }}).join("");
-              if (successReply) break;
-            }} else {{
-              lastErrorMsg = (data && data.error && data.error.message) ? data.error.message : ("HTTP " + res.status);
-              if (isStage2 && (res.status === 400 || lastErrorMsg.toLowerCase().indexOf("tool") !== -1 || lastErrorMsg.toLowerCase().indexOf("search") !== -1)) {{
-                delete reqBody.tools;
-                var resPlain = await _origFetch(endpoint, {{ method: "POST", headers: {{ "Content-Type": "application/json" }}, body: JSON.stringify(reqBody) }});
-                var dataPlain = await resPlain.json();
-                if (resPlain.ok) {{
-                  var partsPlain = (dataPlain && dataPlain.candidates && dataPlain.candidates[0] && dataPlain.candidates[0].content && dataPlain.candidates[0].content.parts) || [];
-                  successReply = partsPlain.map(function (p) {{ return p.text || ""; }}).join("");
-                  if (successReply) break;
-                }}
-              }}
-              if (res.status === 503 || res.status === 429 || lastErrorMsg.toLowerCase().indexOf("high demand") !== -1) continue;
-              else break;
-            }}
-          }} catch (err) {{ lastErrorMsg = String(err.message || err); }}
+        var contents = state.ai.messages.filter(function (m) {{ return !m.isError; }}).slice(-7).map(function (m) {{
+          return {{ role: m.role === "user" ? "user" : "model", parts: [{{ text: m.raw || m.text }}] }};
+        }});
+        while (contents.length && contents[0].role !== "user") contents.shift();
+
+        var models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3-flash-preview"];
+        var errors = [], reply = "", sources = [], usedSearch = false, usedModel = "";
+        var passes = isStage2 ? [true, false] : [false];
+        for (var p = 0; p < passes.length && !reply; p++) {{
+          for (var i = 0; i < models.length && !reply; i++) {{
+            var body = {{ systemInstruction: {{ parts: [{{ text: sysPrompt + (isStage2 && !passes[p] ? noSearchRule : "") }}] }}, contents: contents, generationConfig: {{ maxOutputTokens: 8192 }} }};
+            if (passes[p]) body.tools = [{{ googleSearch: {{}} }}];
+            var label = models[i] + (passes[p] ? " (검색)" : "");
+            try {{
+              var res = await _origFetch("https://generativelanguage.googleapis.com/v1beta/models/" + models[i] + ":generateContent", {{ method: "POST", headers: {{ "Content-Type": "application/json", "x-goog-api-key": key }}, body: JSON.stringify(body) }});
+              var data = await res.json();
+              if (!res.ok) {{ errors.push(label + ": " + res.status + " " + ((data.error && data.error.message) || "")); continue; }}
+              var cand = (data.candidates && data.candidates[0]) || {{}};
+              reply = ((cand.content && cand.content.parts) || []).filter(function (x) {{ return !x.thought; }}).map(function (x) {{ return x.text || ""; }}).join("");
+              if (!reply) {{ errors.push(label + ": 빈 응답 " + (cand.finishReason || "")); continue; }}
+              usedModel = models[i]; usedSearch = passes[p];
+              var chunks = (cand.groundingMetadata && cand.groundingMetadata.groundingChunks) || [];
+              sources = chunks.filter(function (c) {{ return c.web && c.web.uri; }}).slice(0, 5).map(function (c) {{ return {{ title: c.web.title || "출처", url: c.web.uri }}; }});
+            }} catch (err) {{ errors.push(label + ": " + String(err.message || err)); }}
+          }}
         }}
-        state.ai.messages.push({{ role: "assistant", text: successReply || ("⚠ API 호출 오류: " + (lastErrorMsg || "잠시 후 다시 시도해 주세요.")) }});
+
+        if (reply) {{
+          var head = "";
+          if (isStage2 && !usedSearch) head = "⚠ 웹 검색에 실패해 검색 없이 답합니다. 공시·납품처는 DART(dart.fss.or.kr)에서 확인하세요.\\n검색 실패 사유: " + String(errors[0] || "").slice(0, 200) + "\\n\\n";
+          else if (isStage2 && !sources.length) head = "⚠ 검색 출처가 없는 답변입니다. 사실 여부를 확인하세요.\\n\\n";
+          state.ai.messages.push({{ role: "assistant", text: head + reply + "\\n\\n— " + usedModel, raw: reply, sources: sources }});
+        }} else {{
+          state.ai.messages.push({{ role: "assistant", isError: true, text: "⚠ API 호출 오류\\n" + errors.join("\\n") }});
+        }}
         state.ai.loading = false; renderAiDrawer();
       }}
 
@@ -1386,7 +1481,7 @@ full_html = f"""<!DOCTYPE html>
         for (var m = 0; m < state.ai.messages.length; m++) {{
           var msg = state.ai.messages[m];
           if (msg.role === "user") html.push("<div class=\\"flex justify-end\\"><div class=\\"max-w-[85%] bg-indigo-600 text-white px-3.5 py-2 rounded-2xl rounded-tr-sm font-medium shadow-sm\\">" + (msg.modeTag ? "<div class=\\"text-[10px] text-indigo-200 mb-0.5\\">" + esc(msg.modeTag) + "</div>" : "") + esc(msg.text) + "</div></div>");
-          else html.push("<div class=\\"flex justify-start\\"><div class=\\"max-w-[92%] fv-sub fv-text-main px-3.5 py-2.5 rounded-2xl rounded-tl-sm\\">" + formatAiMarkdown(msg.text) + "</div></div>");
+          else html.push("<div class=\\"flex justify-start\\"><div class=\\"max-w-[92%] fv-sub fv-text-main px-3.5 py-2.5 rounded-2xl rounded-tl-sm\\">" + formatAiMarkdown(msg.text) + (msg.sources || []).map(function (c) {{ return /^https?:/.test(c.url) ? "<div><a class=\\"fv-blue underline\\" target=\\"_blank\\" rel=\\"noopener\\" href=\\"" + esc(c.url) + "\\">" + esc(c.title) + "</a></div>" : ""; }}).join("") + "</div></div>");
         }}
         if (state.ai.loading) html.push("<div class=\\"flex justify-start\\"><div class=\\"fv-sub border-indigo-500/40 text-indigo-500 px-3.5 py-2 rounded-2xl font-bold\\">⏳ Gemini가 5대 대가 지표 및 리서치 데이터를 분석 중입니다...</div></div>");
         html.push("</div>");
@@ -1547,10 +1642,14 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       function renderAuditPanel() {{
-        var au = window.__MS_DATA__.AUDIT || {{ missingCount: 0, missingList: [], loadErrors: [] }};
+        var au = window.__MS_DATA__.AUDIT || {{ readyCount: 0, totalCount: 0, missingCount: 0, missingList: [], loadErrors: [] }};
+        var progMsg = au.readyCount < au.totalCount
+          ? ("백그라운드에서 재무제표를 수집 중입니다 (" + au.readyCount + "/" + au.totalCount + " 완료). 잠시 뒤 우측 상단 '↻ 시세갱신'을 누르면 반영됩니다.")
+          : ("전체 " + au.totalCount + "개 종목의 재무제표 수집이 완료되었습니다.");
         return "<section class=\\"fv-card border-blue-500/40 rounded-2xl p-4 space-y-2 text-xs\\">" +
-          "<div class=\\"flex items-center justify-between\\"><span class=\\"font-extrabold fv-text-main\\">📋 실시간 시세·재무 데이터 점검</span><button type=\\"button\\" data-action=\\"close-audit\\" class=\\"px-2 py-0.5 rounded fv-sub fv-text-sub font-bold\\">✕ 닫기</button></div>" +
-          "<div class=\\"fv-text-sub\\">• 재무제표 일부 누락 종목 (" + au.missingCount + "개): " + esc((au.missingList || []).join(", ") || "없음") + "</div>" +
+          "<div class=\\"flex items-center justify-between\\"><span class=\\"font-extrabold fv-text-main\\">📋 실시간 시세·재무 수집 현황</span><button type=\\"button\\" data-action=\\"close-audit\\" class=\\"px-2 py-0.5 rounded fv-sub fv-text-sub font-bold\\">✕ 닫기</button></div>" +
+          "<div class=\\"fv-blue font-semibold\\">• " + esc(progMsg) + "</div>" +
+          "<div class=\\"fv-text-sub\\">• 재무 데이터 미완료/일부 누락 (" + au.missingCount + "개): " + esc((au.missingList || []).join(", ") || "없음") + "</div>" +
           (au.loadErrors && au.loadErrors.length ? ("<div class=\\"fv-down\\">• 수집 예외: " + esc(au.loadErrors.join(" / ")) + "</div>") : "") +
           "</section>";
       }}
@@ -1785,12 +1884,12 @@ full_html = f"""<!DOCTYPE html>
           : "• PSR(주가매출비율): 시가총액 ÷ 연간 매출액 (≤1.5배 통과)";
         var dot5Label = s5Key === "greenblatt" ? "그" : "피";
 
-        html.push("<section class=\\"fv-card rounded-2xl\\">");
-        html.push("  <div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex flex-wrap items-center justify-between gap-2 text-xs\\"><div class=\\"font-bold fv-text-main\\">스크리닝 결과 <span class=\\"fv-up tabular-nums\\">" + filtered.length.toLocaleString() + "</span>개 보통주</div><div class=\\"fv-text-muted\\">아래로 스크롤하면 종목·현재가·5대 대가 항목 헤더가 화면 상단에 고정됩니다</div></div>");
+        html.push("<section class=\\"fv-card rounded-2xl overflow-visible\\">");
+        html.push("  <div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex flex-wrap items-center justify-between gap-2 text-xs\\"><div class=\\"font-bold fv-text-main\\">스크리닝 결과 <span class=\\"fv-up tabular-nums\\">" + filtered.length.toLocaleString() + "</span>개 보통주</div><div class=\\"fv-text-muted\\">아래로 스크롤하면 종목·현재가·5대 대가 항목 헤더가 상단에 고정됩니다</div></div>");
         var slice = filtered.slice(0, state.visibleLimit);
         html.push("  <table class=\\"w-full text-left border-collapse text-xs\\">");
         html.push("    <thead><tr>");
-        html.push("      <th class=\\"fv-sticky-th px-4 py-3 fv-text-muted font-bold cursor-pointer rounded-tl-none\\" data-action=\\"sort\\" data-key=\\"name\\">종목</th>");
+        html.push("      <th class=\\"fv-sticky-th px-4 py-3 fv-text-muted font-bold cursor-pointer\\" data-action=\\"sort\\" data-key=\\"name\\">종목</th>");
         html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"price\\">현재가 (KRX)</th>");
         html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center cursor-pointer\\" data-action=\\"sort\\" data-key=\\"passCount\\">5대 대가 (오·린·미·리·" + dot5Label + ")</th>");
         html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"rsRating\\">RS</th>");
@@ -1843,10 +1942,10 @@ full_html = f"""<!DOCTYPE html>
         var rows = items.map(function (it) {{
           var loadedObj = loadedMap[it.ticker.toUpperCase()];
           var mktFlag = it.market === "KR" ? "<span class=\\"px-1.5 py-0.5 rounded bg-blue-500/15 fv-blue text-[10px] font-bold mr-1.5\\">KRX</span>" : "<span class=\\"px-1.5 py-0.5 rounded bg-emerald-500/15 fv-up text-[10px] font-bold mr-1.5\\">US</span>";
-          var statusTag = loadedObj ? "<span class=\\"fv-up font-bold\\">" + getDynamicPassCount(loadedObj) + "/5관왕 ⚡</span>" : "<span class=\\"fv-blue text-[11px] font-semibold\\">실시간 조회·추가 ↗</span>";
+          var statusTag = loadedObj ? "<span class=\\"fv-up font-bold\\">" + getDynamicPassCount(loadedObj) + "/5관왕 ⚡</span>" : "<span class=\\"fv-blue text-[11px] font-semibold\\">실시간 진단 ↗</span>";
           return "<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(it.ticker) + "\\" data-name=\\"" + esc(it.name) + "\\" data-market=\\"" + esc(it.market) + "\\" class=\\"w-full px-4 py-2.5 text-left text-xs fv-row flex items-center justify-between border-b border-[var(--border-main)]\\"><span>" + mktFlag + "<strong class=\\"fv-text-main\\">" + esc(it.name) + "</strong> <span class=\\"fv-text-muted ml-1.5\\">" + esc(it.ticker) + " · " + esc((it.indices || []).join(" · ")) + "</span></span>" + statusTag + "</button>";
         }});
-        rows.push("<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(rawQ) + "\\" data-name=\\"" + esc(rawQ) + "\\" data-market=\\"\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-500/10 hover:bg-emerald-500/20 fv-up font-bold flex items-center justify-between\\"><span>🔍 '" + esc(rawQ) + "' 실시간 시세·시총 조회 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
+        rows.push("<button type=\\"button\\" data-action=\\"pick-dir-item\\" data-ticker=\\"" + esc(rawQ) + "\\" data-name=\\"" + esc(rawQ) + "\\" data-market=\\"\\" class=\\"w-full px-4 py-2.5 text-left text-xs bg-emerald-500/10 hover:bg-emerald-500/20 fv-up font-bold flex items-center justify-between\\"><span>🔍 '" + esc(rawQ) + "' 실시간 전종목 검색 및 5대 대가 정밀진단 실행</span><span>Enter ↵</span></button>");
         dd.innerHTML = rows.join(""); dd.classList.remove("hidden");
       }}
 

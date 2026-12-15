@@ -335,7 +335,7 @@ def get_global_common_directory():
     return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 4. 실시간 시세 & 백그라운드 재무제표 분리 수집 엔진
+# 4. 실시간 시세 & 국내 동기화 + 백그라운드 재무 수집 엔진
 # =========================================================
 UA = {"User-Agent": "Mozilla/5.0"}
 FUND_TTL = 3600 * 24          # 재무제표: 하루
@@ -374,12 +374,21 @@ def parse_eok(text):
         return None
     return (int(jo.group(1)) * 10000 if jo else 0) + (int(eok.group(1)) if eok else 0)
 
+NAVER_ERRORS = {}
+NAVER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+    "Referer": "https://m.stock.naver.com/"
+}
+
 def naver_json(code, path):
     try:
-        r = requests.get(f"https://m.stock.naver.com/api/stock/{code}/{path}", headers=UA, timeout=4)
-        return r.json() if r.status_code == 200 else {}
-    except Exception:
-        return {}
+        r = requests.get(f"https://m.stock.naver.com/api/stock/{code}/{path}", headers=NAVER_HEADERS, timeout=5)
+        if r.status_code == 200:
+            return r.json()
+        NAVER_ERRORS[code] = f"{path}: HTTP {r.status_code}"
+    except Exception as e:
+        NAVER_ERRORS[code] = f"{path}: {type(e).__name__}"
+    return {}
 
 def fetch_naver_kr_realtime(code):
     data = naver_json(code, "basic")
@@ -504,30 +513,30 @@ def yf_statements(yf_ticker):
     }
     return d
 
-def fetch_fundamentals(mkt, code, yf_ticker):
-    try:
-        d = yf_statements(yf_ticker)
-    except Exception:
-        d = {}
-    if mkt == "KR":
-        integ = naver_json(code, "integration")
-        items = {str(i.get("code", "")): i.get("value") for i in integ.get("totalInfos", [])}
-        q, a = naver_table(code, "quarter"), naver_table(code, "annual")
-        d["n_mcap_eok"] = parse_eok(items.get("marketValue"))
-        d["n_px"] = (fetch_naver_kr_realtime(code) or {}).get("price")
-        d["eps_ttm"] = first_of(t_sum4(q, "EPS"), num(items.get("eps")))
-        d["bps"] = first_of(t_last(q, "BPS"), num(items.get("bps")))
-        d["n_div"] = num(items.get("dividendYieldRatio"))
-        rev_eok, op_eok = t_sum4(q, "매출액"), t_sum4(q, "영업이익")
-        if rev_eok is not None:
-            d["rev"] = rev_eok * 1e8
-        if op_eok is not None:
-            d["ebit"] = op_eok * 1e8
-        d["n_roe"] = first_of(t_last(a, "ROE"), t_last(q, "ROE"))
-        d["n_debt"] = first_of(t_last(q, "부채비율"), t_last(a, "부채비율"))
-        d["eps_g_q"] = first_of(growth(t_last(q, "EPS"), t_last(q, "EPS", 4)), d.get("eps_g_q"))
-        d["eps_g_y"] = first_of(growth(t_last(a, "EPS"), t_last(a, "EPS", 1)), d.get("eps_g_y"))
-        d["rev_g"] = first_of(growth(t_last(q, "매출액"), t_last(q, "매출액", 4)), d.get("rev_g"))
+def fetch_naver_fund(code):
+    """국내 PER·PBR·PSR·ROE·부채비율에 필요한 원자료만 수집."""
+    NAVER_ERRORS.pop(code, None)
+    integ = naver_json(code, "integration")
+    items = {str(i.get("code", "")): i.get("value") for i in integ.get("totalInfos", [])}
+    q, a = naver_table(code, "quarter"), naver_table(code, "annual")
+    rev_eok, op_eok = t_sum4(q, "매출액"), t_sum4(q, "영업이익")
+    d = {
+        "n_mcap_eok": parse_eok(items.get("marketValue")),
+        "n_px": (fetch_naver_kr_realtime(code) or {}).get("price") if items else None,
+        "eps_ttm": first_of(t_sum4(q, "EPS"), num(items.get("eps"))),
+        "bps": first_of(t_last(q, "BPS"), num(items.get("bps"))),
+        "n_div": num(items.get("dividendYieldRatio")),
+        "rev": rev_eok * 1e8 if rev_eok is not None else None,
+        "ebit": op_eok * 1e8 if op_eok is not None else None,
+        "n_roe": first_of(t_last(a, "ROE"), t_last(q, "ROE")),
+        "n_debt": first_of(t_last(q, "부채비율"), t_last(a, "부채비율")),
+        "eps_g_q": growth(t_last(q, "EPS"), t_last(q, "EPS", 4)),
+        "eps_g_y": growth(t_last(a, "EPS"), t_last(a, "EPS", 1)),
+        "rev_g": growth(t_last(q, "매출액"), t_last(q, "매출액", 4)),
+    }
+    d = {k: v for k, v in d.items() if v is not None}
+    if not d and code not in NAVER_ERRORS:
+        NAVER_ERRORS[code] = "응답은 왔지만 읽을 수 있는 항목이 없음"
     return d
 
 @st.cache_resource
@@ -537,7 +546,7 @@ def data_store():
             fund = json.load(fp)
     except Exception:
         fund = {}
-    return {"fund": fund, "failed": {}, "hist": {}, "lock": threading.Lock(), "worker": None}
+    return {"fund": fund, "naver": {}, "naver_error": {}, "failed": {}, "hist": {}, "lock": threading.Lock(), "worker": None}
 
 def save_funds(store):
     try:
@@ -551,15 +560,36 @@ def save_funds(store):
 
 def update_fundamentals(store, mkt, code, yf_ticker):
     try:
-        d = fetch_fundamentals(mkt, code, yf_ticker)
+        d = yf_statements(yf_ticker)
     except Exception:
         d = {}
     with store["lock"]:
-        if d.get("rev") is not None or d.get("eps_ttm") is not None:
+        if any(d.get(k) is not None for k in ("ni", "rev", "ocf", "equity")):
             store["fund"][yf_ticker] = {"at": time.time(), "data": d}
             store["failed"].pop(yf_ticker, None)
         else:
             store["failed"][yf_ticker] = time.time()
+
+def load_naver_funds(store, items):
+    def stale(code):
+        hit = store["naver"].get(code)
+        return not hit or time.time() - hit["at"] > (FUND_TTL if hit["data"] else 60)
+    todo = [u[1] for m, u in items if m == "KR" and stale(u[1])]
+    if not todo:
+        return
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        for code, d in zip(todo, ex.map(fetch_naver_fund, todo)):
+            store["naver"][code] = {"at": time.time(), "data": d}
+            if code in NAVER_ERRORS:
+                store["naver_error"][code] = NAVER_ERRORS[code]
+            else:
+                store["naver_error"].pop(code, None)
+
+def merged_fund(store, mkt, code, yf_ticker):
+    d = dict((store["fund"].get(yf_ticker) or {}).get("data", {}))
+    if mkt == "KR":
+        d.update((store["naver"].get(code) or {}).get("data", {}))
+    return d
 
 def needs_update(store, yf_ticker):
     hit = store["fund"].get(yf_ticker)
@@ -923,6 +953,7 @@ def merge_recent(hist, recent):
 def build_universe(items):
     store = data_store()
     hist = load_history(store, items)
+    load_naver_funds(store, items)
     recent, quotes, now_str = load_quotes(items)
     bench_ret = {"KR": six_month_return(hist.get("^KS11")), "US": six_month_return(hist.get("^GSPC"))}
 
@@ -934,7 +965,7 @@ def build_universe(items):
             if df is None or len(df) < 30:
                 errors.append(f"{name}({tk}): 일봉 없음")
                 continue
-            fund = (store["fund"].get(yf_t) or {}).get("data", {})
+            fund = merged_fund(store, mkt, tk, yf_t)
             rec, bars = evaluate_stock_record(mkt, tk, name, list(idxs), sector, merge_recent(df, recent.get(yf_t)),
                                               bench_ret[mkt], fund, quotes.get(tk), now_str)
             stocks_by_mkt[mkt].append(rec)
@@ -970,7 +1001,7 @@ def resolve_query(q, kr_dir, us_dir):
     return (mkt, (yf_t, tk, hit["name"], tuple(hit["indices"]), hit.get("sector", "상장보통주")))
 
 # =========================================================
-# 6. Query Params 기반 백엔드 조회 & 백그라운드 재무 워커 실행
+# 6. Query Params 기반 백엔드 조회 & 재무 동기/백그라운드 수집
 # =========================================================
 kr_dir, us_dir = get_global_common_directory()
 base_items = tuple((m, (u[0], u[1], u[2], tuple(u[3]), u[4])) for m, lst in (("KR", INITIAL_KR), ("US", INITIAL_US)) for u in lst)
@@ -978,6 +1009,9 @@ extra = st.session_state.setdefault("extra", [])
 
 if st.query_params.get("refresh") == "1":
     load_quotes.clear()
+    store_now = data_store()
+    store_now["naver"] = {k: v for k, v in store_now["naver"].items() if v["data"]}
+    store_now["failed"].clear()
     try:
         del st.query_params["refresh"]
     except Exception:
@@ -1004,14 +1038,19 @@ stocks_by_mkt, bars_by_ticker, updated_at, bench_ret, load_errors = build_univer
 store = data_store()
 start_fund_worker(store, all_items)
 ready_cnt = sum(1 for _, u in all_items if u[0] in store["fund"])
+kr_total = sum(1 for m, _ in all_items if m == "KR")
+kr_ok = sum(1 for m, u in all_items if m == "KR" and (store["naver"].get(u[1]) or {}).get("data"))
 
 all_recs = stocks_by_mkt["KR"] + stocks_by_mkt["US"]
 missing_names = [r["name"] for r in all_recs if not r["dataComplete"]]
 audit_info = {
+    "krOk": kr_ok,
+    "krTotal": kr_total,
     "readyCount": ready_cnt,
     "totalCount": len(all_items),
     "missingCount": len(missing_names),
     "missingList": missing_names[:30],
+    "naverErrors": [f"{c} {m}" for c, m in list(store["naver_error"].items())[:5]],
     "loadErrors": load_errors[:10]
 }
 
@@ -1126,8 +1165,8 @@ full_html = f"""<!DOCTYPE html>
           <button id="toggle-ai-btn" type="button" data-action="toggle-ai-drawer" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white transition-all shadow-sm">✨ Gemini AI 질문</button>
           <button id="open-backtest-btn" type="button" data-action="open-portfolio-backtest" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 fv-gold transition-colors">📊 백테스트</button>
           <button id="toggle-guide-btn" type="button" class="hidden sm:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">⚙ 5대 기준</button>
-          <button id="toggle-audit-btn" type="button" data-action="toggle-audit" class="hidden md:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">📋 재무 {ready_cnt}/{len(all_items)}</button>
-          <button id="hard-refresh-btn" type="button" data-action="hard-refresh" class="px-2.5 py-2 rounded-xl fv-card fv-text-sub hover:opacity-80 transition-colors text-xs font-bold" title="현재가 및 백그라운드 재무 반영">↻ 시세갱신</button>
+          <button id="toggle-audit-btn" type="button" data-action="toggle-audit" class="hidden md:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">📋 국내 {kr_ok}/{kr_total} · 야후 {ready_cnt}/{len(all_items)}</button>
+          <button id="hard-refresh-btn" type="button" data-action="hard-refresh" class="px-2.5 py-2 rounded-xl fv-card fv-text-sub hover:opacity-80 transition-colors text-xs font-bold" title="현재가 및 재무 재수집">↻ 시세갱신</button>
         </div>
       </div>
 
@@ -1364,7 +1403,7 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       // =========================================================
-      // 2단계 하이브리드 Gemini AI 라우터 (app (2).py 검증 로직 적용)
+      // 2단계 하이브리드 Gemini AI 라우터
       // =========================================================
       function detectNeedsExternalResearch(questionText) {{
         if (state.ai.forceResearch) return true;
@@ -1642,14 +1681,13 @@ full_html = f"""<!DOCTYPE html>
       }}
 
       function renderAuditPanel() {{
-        var au = window.__MS_DATA__.AUDIT || {{ readyCount: 0, totalCount: 0, missingCount: 0, missingList: [], loadErrors: [] }};
-        var progMsg = au.readyCount < au.totalCount
-          ? ("백그라운드에서 재무제표를 수집 중입니다 (" + au.readyCount + "/" + au.totalCount + " 완료). 잠시 뒤 우측 상단 '↻ 시세갱신'을 누르면 반영됩니다.")
-          : ("전체 " + au.totalCount + "개 종목의 재무제표 수집이 완료되었습니다.");
+        var au = window.__MS_DATA__.AUDIT || {{ krOk: 0, krTotal: 0, readyCount: 0, totalCount: 0, missingCount: 0, missingList: [], naverErrors: [], loadErrors: [] }};
+        var progMsg = "국내 네이버 재무 " + au.krOk + "/" + au.krTotal + "개 완료 · 야후 글로벌 재무 " + au.readyCount + "/" + au.totalCount + "개 완료";
         return "<section class=\\"fv-card border-blue-500/40 rounded-2xl p-4 space-y-2 text-xs\\">" +
           "<div class=\\"flex items-center justify-between\\"><span class=\\"font-extrabold fv-text-main\\">📋 실시간 시세·재무 수집 현황</span><button type=\\"button\\" data-action=\\"close-audit\\" class=\\"px-2 py-0.5 rounded fv-sub fv-text-sub font-bold\\">✕ 닫기</button></div>" +
           "<div class=\\"fv-blue font-semibold\\">• " + esc(progMsg) + "</div>" +
-          "<div class=\\"fv-text-sub\\">• 재무 데이터 미완료/일부 누락 (" + au.missingCount + "개): " + esc((au.missingList || []).join(", ") || "없음") + "</div>" +
+          (au.naverErrors && au.naverErrors.length ? ("<div class=\\"fv-down\\">• 네이버 재무 응답 지연: " + esc(au.naverErrors.join(" / ")) + "</div>") : "") +
+          "<div class=\\"fv-text-sub\\">• 재무 데이터 일부 누락 (" + au.missingCount + "개): " + esc((au.missingList || []).join(", ") || "없음") + "</div>" +
           (au.loadErrors && au.loadErrors.length ? ("<div class=\\"fv-down\\">• 수집 예외: " + esc(au.loadErrors.join(" / ")) + "</div>") : "") +
           "</section>";
       }}

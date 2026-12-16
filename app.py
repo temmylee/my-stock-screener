@@ -82,8 +82,66 @@ def is_valid_kr_common_stock(code, name):
     return True
 
 # =========================================================
-# 3. 기본 디렉토리 상수 및 전종목(코스피·코스닥 2,500+ / 미국 600+) 수집
+# 3. 기본 디렉토리 상수 및 국내·해외 전종목 수집 (네이버 모바일 API + KIND + 내장 안전망)
 # =========================================================
+BUILTIN_KR_MASTER = [
+    ("005930", "삼성전자", "KOSPI"), ("000660", "SK하이닉스", "KOSPI"), ("373220", "LG에너지솔루션", "KOSPI"),
+    ("207940", "삼성바이오로직스", "KOSPI"), ("005380", "현대차", "KOSPI"), ("000270", "기아", "KOSPI"),
+    ("068270", "셀트리온", "KOSPI"), ("105560", "KB금융", "KOSPI"), ("055550", "신한지주", "KOSPI"),
+    ("086790", "하나금융지주", "KOSPI"), ("316140", "우리금융지주", "KOSPI"), ("138040", "메리츠금융지주", "KOSPI"),
+    ("175330", "JB금융지주", "KOSPI"), ("139130", "DGB금융지주", "KOSPI"), ("024110", "기업은행", "KOSPI"),
+    ("005490", "POSCO홀딩스", "KOSPI"), ("003670", "포스코퓨처엠", "KOSPI"), ("051910", "LG화학", "KOSPI"),
+    ("006400", "삼성SDI", "KOSPI"), ("035420", "NAVER", "KOSPI"), ("035720", "카카오", "KOSPI"),
+    ("323410", "카카오뱅크", "KOSPI"), ("377300", "카카오페이", "KOSPI"), ("012330", "현대모비스", "KOSPI"),
+    ("005850", "에스엘", "KOSPI"), ("086280", "현대글로비스", "KOSPI"), ("011210", "현대위아", "KOSPI"),
+    ("018880", "한온시스템", "KOSPI"), ("161390", "한국타이어앤테크놀로지", "KOSPI"), ("000240", "한국앤컴퍼니", "KOSPI"),
+    ("028260", "삼성물산", "KOSPI"), ("032830", "삼성생명", "KOSPI"), ("000810", "삼성화재", "KOSPI"),
+    ("009150", "삼성전기", "KOSPI"), ("018260", "삼성에스디에스", "KOSPI"), ("010140", "삼성중공업", "KOSPI"),
+    ("066570", "LG전자", "KOSPI"), ("034220", "LG디스플레이", "KOSPI"), ("011070", "LG이노텍", "KOSPI"),
+    ("051900", "LG생활건강", "KOSPI"), ("003550", "LG", "KOSPI"), ("032640", "LG유플러스", "KOSPI"),
+    ("017670", "SK텔레콤", "KOSPI"), ("030200", "KT", "KOSPI"), ("034730", "SK", "KOSPI"),
+    ("096770", "SK이노베이션", "KOSPI"), ("402340", "SK스퀘어", "KOSPI"), ("326030", "SK바이오팜", "KOSPI"),
+    ("302440", "SK바이오사이언스", "KOSPI"), ("012450", "한화에어로스페이스", "KOSPI"), ("042660", "한화오션", "KOSPI"),
+    ("009830", "한화솔루션", "KOSPI"), ("000880", "한화", "KOSPI"), ("272210", "한화시스템", "KOSPI"),
+    ("079550", "LIG넥스원", "KOSPI"), ("064350", "현대로템", "KOSPI"), ("047810", "한국항공우주", "KOSPI"),
+    ("329180", "HD현대중공업", "KOSPI"), ("009540", "HD한국조선해양", "KOSPI"), ("267260", "HD현대일렉트릭", "KOSPI"),
+    ("267250", "HD현대", "KOSPI"), ("042670", "HD현대인프라코어", "KOSPI"), ("267270", "HD현대건설기계", "KOSPI"),
+    ("298040", "효성중공업", "KOSPI"), ("010120", "LS ELECTRIC", "KOSPI"), ("006260", "LS", "KOSPI"),
+    ("001440", "대한전선", "KOSPI"), ("034020", "두산에너빌리티", "KOSPI"), ("454910", "두산로보틱스", "KOSPI"),
+    ("000150", "두산", "KOSPI"), ("336260", "두산퓨얼셀", "KOSPI"), ("052690", "한전기술", "KOSPI"),
+    ("015760", "한국전력", "KOSPI"), ("036460", "한국가스공사", "KOSPI"), ("042700", "한미반도체", "KOSPI"),
+    ("307950", "현대오토에버", "KOSPI"), ("012750", "에스원", "KOSPI"), ("278470", "에이피알", "KOSPI"),
+    ("090430", "아모레퍼시픽", "KOSPI"), ("002790", "아모레퍼시픽홀딩스", "KOSPI"), ("033780", "KT&G", "KOSPI"),
+    ("003230", "삼양식품", "KOSPI"), ("271560", "오리온", "KOSPI"), ("097950", "CJ제일제당", "KOSPI"),
+    ("001040", "CJ", "KOSPI"), ("079160", "CJ CGV", "KOSPI"), ("000120", "CJ대한통운", "KOSPI"),
+    ("010130", "고려아연", "KOSPI"), ("010950", "S-Oil", "KOSPI"), ("011170", "롯데케미칼", "KOSPI"),
+    ("004990", "롯데지주", "KOSPI"), ("023530", "롯데쇼핑", "KOSPI"), ("139480", "이마트", "KOSPI"),
+    ("004170", "신세계", "KOSPI"), ("028050", "삼성E&A", "KOSPI"), ("000720", "현대건설", "KOSPI"),
+    ("047040", "대우건설", "KOSPI"), ("006360", "GS건설", "KOSPI"), ("078930", "GS", "KOSPI"),
+    ("003490", "대한항공", "KOSPI"), ("020560", "아시아나항공", "KOSPI"), ("011200", "HMM", "KOSPI"),
+    ("028670", "팬오션", "KOSPI"), ("000100", "유한양행", "KOSPI"), ("128940", "한미약품", "KOSPI"),
+    ("006280", "녹십자", "KOSPI"), ("185750", "종근당", "KOSPI"), ("069620", "대웅제약", "KOSPI"),
+    ("259960", "크래프톤", "KOSPI"), ("036570", "엔씨소프트", "KOSPI"), ("251270", "넷마블", "KOSPI"),
+    ("352820", "하이브", "KOSPI"), ("035900", "JYP Ent.", "KOSPI"), ("041510", "에스엠", "KOSPI"),
+    ("122870", "와이지엔터테인먼트", "KOSPI"), ("005940", "NH투자증권", "KOSPI"), ("006800", "미래에셋증권", "KOSPI"),
+    ("071050", "한국금융지주", "KOSPI"), ("016360", "삼성증권", "KOSPI"), ("039490", "키움증권", "KOSPI"),
+    ("196170", "알테오젠", "KOSDAQ"), ("247540", "에코프로비엠", "KOSDAQ"), ("086520", "에코프로", "KOSDAQ"),
+    ("028300", "HLB", "KOSDAQ"), ("058470", "리노공업", "KOSDAQ"), ("403870", "HPSP", "KOSDAQ"),
+    ("277810", "레인보우로보틱스", "KOSDAQ"), ("108490", "로보티즈", "KOSDAQ"), ("036930", "주성엔지니어링", "KOSDAQ"),
+    ("222800", "심텍", "KOSDAQ"), ("039030", "이오테크닉스", "KOSDAQ"), ("240810", "원익IPS", "KOSDAQ"),
+    ("095340", "ISC", "KOSDAQ"), ("084370", "유진테크", "KOSDAQ"), ("319660", "피에스케이", "KOSDAQ"),
+    ("005290", "동진쎄미켐", "KOSDAQ"), ("067310", "하나마이크론", "KOSDAQ"), ("131970", "두산테스나", "KOSDAQ"),
+    ("089030", "테크윙", "KOSDAQ"), ("357780", "솔브레인", "KOSDAQ"), ("348370", "엔켐", "KOSDAQ"),
+    ("214450", "파마리서치", "KOSDAQ"), ("145020", "휴젤", "KOSDAQ"), ("214150", "클래시스", "KOSDAQ"),
+    ("048410", "현대바이오", "KOSDAQ"), ("141080", "리가켐바이오", "KOSDAQ"), ("087010", "펩트론", "KOSDAQ"),
+    ("298380", "에이비엘바이오", "KOSDAQ"), ("000250", "삼천당제약", "KOSDAQ"), ("237690", "에스티팜", "KOSDAQ"),
+    ("263860", "지니언스", "KOSDAQ"), ("053800", "안랩", "KOSDAQ"), ("030520", "한글과컴퓨터", "KOSDAQ"),
+    ("293490", "카카오게임즈", "KOSDAQ"), ("112040", "위메이드", "KOSDAQ"), ("263750", "펄어비스", "KOSDAQ"),
+    ("253450", "스튜디오드래곤", "KOSDAQ"), ("035760", "CJ ENM", "KOSDAQ"), ("068760", "셀트리온제약", "KOSDAQ"),
+    ("066970", "엘앤에프", "KOSDAQ"), ("078600", "대주전자재료", "KOSDAQ"), ("365340", "성일하이텍", "KOSDAQ"),
+    ("064760", "티씨케이", "KOSDAQ"), ("036830", "솔브레인홀딩스", "KOSDAQ"),
+]
+
 US_KO_NAMES = {
     "NVDA": "엔비디아", "AMD": "에이엠디", "TSM": "티에스엠씨", "GLW": "코닝",
     "AVGO": "브로드컴", "MU": "마이크론 테크놀로지", "MRVL": "마벨 테크놀로지",
@@ -150,6 +208,12 @@ EXTRA_US_TICKERS = [
     ("RIVN", "Rivian Automotive", "EV", ["NASDAQ"]),
 ]
 
+UA = {"User-Agent": "Mozilla/5.0"}
+NAVER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+    "Referer": "https://m.stock.naver.com/"
+}
+
 def num(v):
     if v is None:
         return None
@@ -173,37 +237,33 @@ def first_of(*vals):
             return v
     return None
 
-def parse_naver_sise_full_page(args):
-    """네이버 금융 시가총액 순위 페이지에서 종목코드, 종목명, 현재가, 등락률, 시가총액(억), PER, ROE를 한 번에 파싱"""
-    sosok, page = args
-    idx_lbl = "KOSPI" if sosok == 0 else "KOSDAQ"
+def fetch_naver_mobile_market_page(args):
+    """해외 서버 IP에서도 안정적으로 열리는 네이버 모바일 시총 JSON API로 전종목 수집"""
+    mkt, page = args
     out = []
     try:
-        url = f"https://finance.naver.com/sise/sise_market_sum.naver?sosok={sosok}&page={page}"
-        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+        url = f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100"
+        r = requests.get(url, headers=NAVER_HEADERS, timeout=5)
         if r.status_code != 200:
             return out
-        html_txt = r.content.decode("euc-kr", errors="replace")
-        trs = re.findall(r"<tr[^>]*>([\s\S]*?)</tr>", html_txt)
-        for tr in trs:
-            m_link = re.search(r'href="/item/main\.naver\?code=(\d{6})"[^>]*>([^<]+)</a>', tr)
-            if not m_link:
-                continue
-            code = m_link.group(1).strip()
-            name = m_link.group(2).strip()
+        stocks = r.json().get("stocks") or []
+        for s in stocks:
+            code = str(s.get("itemCode") or s.get("stockCode") or "").strip()
+            name = str(s.get("stockName") or "").strip()
             if not is_valid_kr_common_stock(code, name):
                 continue
-            tds = re.findall(r"<td[^>]*>([\s\S]*?)</td>", tr)
-            clean_tds = [re.sub(r"<[^>]+>", "", td).replace("\n", "").replace("\t", "").strip() for td in tds]
-            # 기본 컬럼 순서: [0]N, [1]종목명, [2]현재가, [3]전일비, [4]등락률, [5]액면가, [6]시가총액(억), [7]상장주식수(천주), [8]외국인비율, [9]거래량, [10]PER, [11]ROE
-            px = num(clean_tds[2]) if len(clean_tds) > 2 else None
-            chg = num(clean_tds[4]) if len(clean_tds) > 4 else None
-            mcap_eok = num(clean_tds[6]) if len(clean_tds) > 6 else None
-            per_val = num(clean_tds[10]) if len(clean_tds) > 10 else None
-            roe_val = num(clean_tds[11]) if len(clean_tds) > 11 else None
+            px = num(s.get("closePrice"))
+            chg = num(s.get("fluctuationsRatio"))
+            mcap_eok = num(s.get("marketValue"))
             out.append({
-                "ticker": code, "name": name, "market": "KR", "indices": [idx_lbl],
-                "price": px, "chg": chg, "mcap_eok": mcap_eok, "per": per_val, "roe": roe_val
+                "ticker": code,
+                "name": name,
+                "market": "KR",
+                "indices": [mkt],
+                "price": px,
+                "chg": chg,
+                "mcap_eok": mcap_eok,
+                "searchKeys": f"{code} {name}".upper()
             })
     except Exception:
         pass
@@ -211,26 +271,56 @@ def parse_naver_sise_full_page(args):
 
 @st.cache_data(ttl=3600 * 6)
 def get_all_market_directories():
-    """국내 코스피·코스닥 전종목(~2,500개) + 미국 S&P500·나스닥100·핵심주(~600개) 전체 디렉토리 구축"""
+    """국내 전종목(네이버 모바일 API + KIND + 내장 안전망) & 미국 전종목 디렉토리 구축"""
     kr_map = {}
-    tasks = [(0, p) for p in range(1, 36)] + [(1, p) for p in range(1, 36)]
-    with ThreadPoolExecutor(max_workers=20) as ex:
-        for rows in ex.map(parse_naver_sise_full_page, tasks):
+
+    # 1순위: 네이버 모바일 시가총액 JSON API (KOSPI 1~12p, KOSDAQ 1~20p -> 각 100개씩 최대 3,200개 스캔)
+    tasks = [("KOSPI", p) for p in range(1, 13)] + [("KOSDAQ", p) for p in range(1, 21)]
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        for rows in ex.map(fetch_naver_mobile_market_page, tasks):
             for item in rows:
                 cd = item["ticker"]
                 if cd not in kr_map:
-                    item["searchKeys"] = f"{cd} {item['name']}".upper()
                     kr_map[cd] = item
 
+    # 2순위: KRX KIND 상장법인 목록 교차 보완
+    if len(kr_map) < 500:
+        try:
+            kind_url = "https://kind.krx.co.kr/corpgeneral/corpList.do?method=download&searchType=13"
+            r_kind = requests.get(kind_url, headers=UA, timeout=5)
+            if r_kind.status_code == 200 and len(r_kind.content) > 1000:
+                tables = pd.read_html(io.BytesIO(r_kind.content), encoding="euc-kr")
+                if tables:
+                    for _, row in tables[0].iterrows():
+                        code = str(row.get("종목코드", "")).strip().zfill(6)
+                        name = str(row.get("회사명", "")).strip()
+                        mkt_raw = str(row.get("시장구분", "")).strip()
+                        if is_valid_kr_common_stock(code, name) and code not in kr_map:
+                            idx_lbl = "KOSDAQ" if "코스닥" in mkt_raw else "KOSPI"
+                            kr_map[code] = {
+                                "ticker": code, "name": name, "market": "KR",
+                                "indices": [idx_lbl], "searchKeys": f"{code} {name}".upper()
+                            }
+        except Exception:
+            pass
+
+    # 3순위: 내장 핵심 마스터 안전망 (절대 0개가 되지 않도록 보장)
+    for code, name, mkt in BUILTIN_KR_MASTER:
+        if code not in kr_map:
+            kr_map[code] = {
+                "ticker": code, "name": name, "market": "KR",
+                "indices": [mkt], "searchKeys": f"{code} {name}".upper()
+            }
+
+    # 미국 전종목 (S&P 500 + NASDAQ-100 + 성장주)
     us_map = {}
     for sym, eng, sec, idxs in EXTRA_US_TICKERS:
         ko = US_KO_NAMES.get(sym, "")
         disp = f"{ko} ({eng})" if ko else eng
         us_map[sym] = {"ticker": sym, "name": disp, "engName": eng, "searchKeys": f"{sym} {ko} {eng}".upper(), "market": "US", "sector": sec, "indices": list(idxs)}
 
-    headers = {"User-Agent": "Mozilla/5.0"}
     try:
-        r_sp = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", headers=headers, timeout=5)
+        r_sp = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", headers=UA, timeout=5)
         df_sp = pd.read_html(io.StringIO(r_sp.text))[0]
         for _, row in df_sp.iterrows():
             sym = str(row["Symbol"]).strip().replace(".", "-")
@@ -246,7 +336,7 @@ def get_all_market_directories():
         pass
 
     try:
-        r_ndx = requests.get("https://en.wikipedia.org/wiki/Nasdaq-100", headers=headers, timeout=5)
+        r_ndx = requests.get("https://en.wikipedia.org/wiki/Nasdaq-100", headers=UA, timeout=5)
         for tbl in pd.read_html(io.StringIO(r_ndx.text)):
             if "Ticker" in tbl.columns and "Company" in tbl.columns:
                 for _, row in tbl.iterrows():
@@ -266,15 +356,9 @@ def get_all_market_directories():
     return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 4. 전종목 고속 배치 스캐너 + 영구 캐시(.scan_cache.json) + 개별 상세 즉시 로드
+# 4. 전종목 고속 배치 스캐너 + 영구 캐시(.full_scan_cache.json) + 개별 상세 즉시 로드
 # =========================================================
-UA = {"User-Agent": "Mozilla/5.0"}
-NAVER_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-    "Referer": "https://m.stock.naver.com/"
-}
 SCAN_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".full_scan_cache.json")
-SCAN_TTL = 3600 * 12
 
 def naver_json(code, path):
     try:
@@ -301,7 +385,6 @@ def t_sum4(tbl, name):
     return sum(vals) if len(vals) == 4 and all(v is not None for v in vals) else None
 
 def fetch_naver_bars_fast(code, count=300):
-    """전종목 스캔용 고속 일봉 (300거래일 = 50/150/200일선, 52주 신고가, 6개월 RS 모두 계산 가능)"""
     try:
         url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count={count}&requestType=0"
         r = requests.get(url, headers=UA, timeout=4)
@@ -315,8 +398,54 @@ def fetch_naver_bars_fast(code, count=300):
     except Exception:
         return None
 
+def fetch_kr_news_and_disclosures(code):
+    items = []
+    try:
+        r_news = requests.get(f"https://m.stock.naver.com/api/news/stock/{code}?pageSize=6&page=1", headers=NAVER_HEADERS, timeout=3.5)
+        if r_news.status_code == 200:
+            j = r_news.json()
+            clusters = j if isinstance(j, list) else j.get("clusters", [])
+            for cl in clusters:
+                arts = cl.get("items", [cl]) if isinstance(cl, dict) else []
+                for a in arts:
+                    tit = re.sub(r"<[^>]+>", "", str(a.get("title", ""))).strip()
+                    dt = str(a.get("datetime", ""))[:8]
+                    if dt and len(dt) == 8:
+                        dt = f"{dt[:4]}.{dt[4:6]}.{dt[6:8]}"
+                    if tit:
+                        items.append(f"[뉴스 {dt}] {tit}")
+                        break
+    except Exception:
+        pass
+    try:
+        r_disc = requests.get(f"https://m.stock.naver.com/api/stock/{code}/disclosure?pageSize=4&page=1", headers=NAVER_HEADERS, timeout=3.5)
+        if r_disc.status_code == 200:
+            jd = r_disc.json()
+            d_list = jd if isinstance(jd, list) else jd.get("disclosures", [])
+            for d in d_list[:4]:
+                tit = re.sub(r"<[^>]+>", "", str(d.get("title") or d.get("reportName") or "")).strip()
+                dt = str(d.get("date") or d.get("rceptDt") or "")[:10]
+                if tit:
+                    items.append(f"[공시 {dt}] {tit}")
+    except Exception:
+        pass
+    return items[:8]
+
+def fetch_us_news(yf_ticker):
+    items = []
+    try:
+        raw_news = yf.Ticker(yf_ticker).news or []
+        for n in raw_news[:6]:
+            tit = n.get("title") or (n.get("content") or {}).get("title")
+            pub_ts = n.get("providerPublishTime")
+            dt = datetime.fromtimestamp(pub_ts).strftime("%Y.%m.%d") if pub_ts else ""
+            if tit:
+                items.append(f"[US News {dt}] {tit}")
+    except Exception:
+        pass
+    return items[:6]
+
 def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
-    """국내 1종목의 일봉(300일) + 네이버 재무제표(TTM)를 수집해 실시간 시총 기반 5대 대가 판정 수행"""
     code = meta_item["ticker"]
     name = meta_item["name"]
     indices = meta_item["indices"]
@@ -357,7 +486,6 @@ def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
     avg_vol20 = float(np.mean(vols[-21:-1])) if len(vols) >= 21 else float(np.mean(vols))
     vol_ratio = float(vols[-1]) / avg_vol20 if avg_vol20 > 0 else 1.0
 
-    # 네이버 모바일 기업실적(분기/연간) 및 투자지표 수집
     integ = naver_json(code, "integration")
     items = {str(i.get("code", "")): i.get("value") for i in integ.get("totalInfos", [])}
     q, a = naver_table(code, "quarter"), naver_table(code, "annual")
@@ -377,14 +505,14 @@ def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
     rev_eok, op_eok = t_sum4(q, "매출액"), t_sum4(q, "영업이익")
     rev = rev_eok * 1e8 if rev_eok is not None else None
     ebit = op_eok * 1e8 if op_eok is not None else None
-    roe = first_of(t_last(a, "ROE"), t_last(q, "ROE"), meta_item.get("roe"))
+    roe = first_of(t_last(a, "ROE"), t_last(q, "ROE"))
     debt = first_of(t_last(q, "부채비율"), t_last(a, "부채비율"))
     eps_q = growth(t_last(q, "EPS"), t_last(q, "EPS", 4))
     eps_y = growth(t_last(a, "EPS"), t_last(a, "EPS", 1))
     rev_g = growth(t_last(q, "매출액"), t_last(q, "매출액", 4))
 
     loss = (eps_ttm is not None and eps_ttm <= 0)
-    per = pos_div(price, eps_ttm) if eps_ttm is not None else meta_item.get("per")
+    per = pos_div(price, eps_ttm) if eps_ttm is not None else None
     if per is not None and per <= 0:
         per = None
     pbr = pos_div(price, bps)
@@ -453,7 +581,6 @@ def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
     }
 
 def scan_one_us_stock(meta_item, df_bars, bench_ret_6m, now_str):
-    """미국 1종목의 일봉 + yfinance 실시간 시총/TTM 재무 수집"""
     sym = meta_item["ticker"]
     name = meta_item["name"]
     indices = meta_item["indices"]
@@ -585,7 +712,6 @@ def scan_one_us_stock(meta_item, df_bars, bench_ret_6m, now_str):
 
 @st.cache_resource
 def global_scanner_store():
-    """전종목 스캔 결과를 메모리 + 디스크(.full_scan_cache.json)에 영구 보관"""
     kr_records, us_records = {}, {}
     updated_at = ""
     try:
@@ -602,8 +728,7 @@ def global_scanner_store():
         "US": us_records,
         "updatedAt": updated_at,
         "lock": threading.Lock(),
-        "running": False,
-        "progress": {"kr_done": len(kr_records), "kr_total": 0, "us_done": len(us_records), "us_total": 0}
+        "running": False
     }
 
 def persist_scan_cache(store):
@@ -617,12 +742,8 @@ def persist_scan_cache(store):
         pass
 
 def start_full_universe_scanner(store, kr_dir, us_dir):
-    """국내 전종목(~2,500개) + 미국 전종목(~600개) 전체를 백그라운드 풀스캔하여 캐시에 저장"""
-    store["progress"]["kr_total"] = len(kr_dir)
-    store["progress"]["us_total"] = len(us_dir)
     if store["running"]:
         return
-
     kr_todo = [x for x in kr_dir if x["ticker"] not in store["KR"]]
     us_todo = [x for x in us_dir if x["ticker"] not in store["US"]]
     if not kr_todo and not us_todo:
@@ -634,7 +755,6 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
 
     def worker():
         try:
-            # 1) 벤치마크 6개월 수익률
             bench_kr, bench_us = 0.0, 0.0
             try:
                 b_raw = yf.download(["^KS11", "^GSPC"], period="1y", group_by="ticker", progress=False)
@@ -649,19 +769,16 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
             except Exception:
                 pass
 
-            # 2) 국내 전종목(~2,500개) 24개 스레드 병렬 풀스캔 (시총 상위순부터 스캔)
             if kr_todo:
                 with ThreadPoolExecutor(max_workers=24) as ex:
                     for idx, rec in enumerate(ex.map(lambda it: scan_one_kr_stock(it, bench_kr, now_str), kr_todo), 1):
                         if rec:
                             with store["lock"]:
                                 store["KR"][rec["ticker"]] = rec
-                                store["progress"]["kr_done"] = len(store["KR"])
                         if idx % 100 == 0:
                             persist_scan_cache(store)
                 persist_scan_cache(store)
 
-            # 3) 해외(미국) 전종목(~600개) 일봉 배치 다운로드 + 16개 스레드 병렬 재무 스캔
             if us_todo:
                 chunk_size = 100
                 for start_i in range(0, len(us_todo), chunk_size):
@@ -686,7 +803,6 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
                             if rec:
                                 with store["lock"]:
                                     store["US"][rec["ticker"]] = rec
-                                    store["progress"]["us_done"] = len(store["US"])
                     persist_scan_cache(store)
         finally:
             store["running"] = False
@@ -697,7 +813,6 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
 
 @st.cache_data(ttl=600)
 def fetch_detail_chart_and_news(mkt, ticker):
-    """종목 클릭 시에만 4년 일봉 차트 + 최신 뉴스·공시를 초고속 온디맨드 로드"""
     bars, news = [], []
     if mkt == "KR":
         rows = fetch_naver_bars_fast(ticker, count=950)
@@ -730,7 +845,6 @@ def fetch_detail_chart_and_news(mkt, ticker):
 kr_dir, us_dir = get_all_market_directories()
 store = global_scanner_store()
 
-# 첫 실행 시 상위 120개는 즉시 동기 스캔해 빈 화면이 없도록 보장하고, 나머지 2,500+개는 즉시 백그라운드 풀스캔 가동
 if len(store["KR"]) < 80:
     now_init = (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
     seed_kr = kr_dir[:100]
@@ -757,10 +871,8 @@ if len(store["US"]) < 40:
                 store["US"][r["ticker"]] = r
     persist_scan_cache(store)
 
-# 전체 유니버스(국내 ~2,500개 + 미국 ~600개) 백그라운드 풀스캔 시작
 start_full_universe_scanner(store, kr_dir, us_dir)
 
-# 사용자 요청 처리: 전체 재스캔(?rescan=1) 또는 특정 종목 즉시 스캔(?q=...) 또는 상세 열기(?open=...)
 if st.query_params.get("rescan") == "1":
     with store["lock"]:
         store["KR"].clear()
@@ -799,7 +911,6 @@ if query_str:
     else:
         lookup_warn = f"'{query_str}' 종목을 전종목 디렉토리에서 찾지 못했습니다."
 
-# 상세 화면이 요청된 경우 해당 종목의 4년 차트 & 뉴스·공시만 초고속 로드
 detail_bars, detail_news = [], []
 if open_id and ":" in open_id:
     d_mkt, d_tk = open_id.split(":", 1)
@@ -838,7 +949,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False).replace("</", "<\\/")
 
 # =========================================================
-# 6. 프론트엔드 (전종목 스캔 결과 필터링 + 클릭 시 즉시 상세 오픈)
+# 6. 프론트엔드
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -911,7 +1022,6 @@ full_html = f"""<!DOCTYPE html>
         <div class="flex flex-wrap items-center gap-2 shrink-0">
           <button id="theme-toggle-btn" type="button" data-action="toggle-theme" class="px-3 py-2 rounded-xl text-xs font-extrabold fv-card fv-text-main hover:opacity-85 transition-all">🌙 다크(오닉스)</button>
           <button id="toggle-ai-btn" type="button" data-action="toggle-ai-drawer" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white transition-all shadow-sm">✨ Gemini AI 질문</button>
-          <button id="open-backtest-btn" type="button" data-action="open-portfolio-backtest" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 fv-gold transition-colors">📊 백테스트</button>
           <button id="toggle-guide-btn" type="button" class="hidden sm:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">⚙ 5대 기준</button>
           <button id="scan-sync-btn" type="button" data-action="sync-scan" class="px-3 py-2 rounded-xl text-xs font-bold fv-card fv-blue hover:opacity-80 transition-colors" title="백그라운드 전종목 스캔 누적 결과 반영">↻ 스캔반영 ({len(kr_stocks_list):,}/{len(kr_dir):,})</button>
         </div>
@@ -936,7 +1046,6 @@ full_html = f"""<!DOCTYPE html>
     <span>종목 클릭 시 투자지표와 일봉 차트가 즉시 표출됩니다.</span>
   </footer>
 
-  <div id="backtest-modal-root" style="display:none;" class="hidden fixed inset-0 z-[100] bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"></div>
   <div id="ai-drawer-root" style="display:none;" class="fixed top-0 right-0 bottom-0 z-[110] w-full sm:w-[450px] fv-card border-l border-indigo-500/40 shadow-2xl flex flex-col pb-12"></div>
 
   <script>
@@ -968,8 +1077,7 @@ full_html = f"""<!DOCTYPE html>
           apiKey: window.__MS_DATA__.GEMINI_KEY || localStorage.getItem("fv_gemini_key") || "",
           forceResearch: false, input: "", loading: false,
           messages: [{{ role: "assistant", text: "안녕하세요! FitValue Investing 실전 트레이딩 AI 애널리스트입니다.\\n\\n• 국내·해외 전종목 스캔 결과에서 종목을 선택한 뒤 '들어가도 될까?', '손절가와 타점은?', '급등 이유와 뉴스 알려줘'처럼 질문해 보세요." }}]
-        }},
-        backtest: {{ open: false, mode: "PORTFOLIO", market: "KR", strategyKey: "CROWN3", sampleLimit: 20, ticker: "", name: "", selectedMaster: "fisher", loading: false, error: "", result: null }}
+        }}
       }};
 
       function getActiveMasterKeys() {{ return ["oneil", "lynch", "minervini", "livermore", state.slot5Master]; }}
@@ -1019,9 +1127,6 @@ full_html = f"""<!DOCTYPE html>
         return trendOk && pivotVolOk && intradayAlive;
       }}
 
-      // =========================================================
-      // 종목 클릭 시 초고속 즉시 표출 + 백엔드 온디맨드 4년 차트/뉴스 동기화
-      // =========================================================
       function selectStockInstant(stockObj) {{
         if (!stockObj) return;
         state.market = stockObj.market;
@@ -1030,7 +1135,6 @@ full_html = f"""<!DOCTYPE html>
         window.scrollTo({{ top: 0, behavior: "smooth" }});
         if (state.ai.open) renderAiDrawer();
 
-        // URL 파라미터에 ?open=MKT:TICKER 를 기록해 4년 정밀 일봉과 최신 뉴스·공시가 아직 없으면 즉시 로드
         var hasDetail = window.__MS_DATA__.DETAIL_BARS && window.__MS_DATA__.DETAIL_BARS[stockObj.ticker] && window.__MS_DATA__.DETAIL_BARS[stockObj.ticker].length > 0;
         if (!hasDetail) {{
           try {{
@@ -1068,9 +1172,6 @@ full_html = f"""<!DOCTYPE html>
         }}
       }}
 
-      // =========================================================
-      // 9개 투자지표 카드 호버 말풍선
-      // =========================================================
       function renderMetricCardWithTooltip(opts) {{
         var fitCls = opts.fitType === "GOOD" ? "fv-up" : (opts.fitType === "WARN" ? "fv-gold" : "fv-down");
         return "<div class=\\"group relative fv-card hover:border-indigo-500/60 rounded-xl p-3 cursor-help transition-colors flex flex-col justify-between\\">" +
@@ -1176,18 +1277,6 @@ full_html = f"""<!DOCTYPE html>
         return cards.join("\\n");
       }}
 
-      // =========================================================
-      // 실전 트레이딩 Gemini AI 애널리스트
-      // =========================================================
-      function detectNeedsExternalResearch(questionText) {{
-        if (state.ai.forceResearch) return true;
-        var q = String(questionText || "").toLowerCase();
-        var external = ["납품", "고객사", "공급", "거래처", "밸류체인", "공시", "수주", "계약", "기술", "특허", "제품", "사업", "경쟁", "점유율", "업황", "뉴스", "전망", "예측", "향후", "앞으로", "움직임", "왜", "급등", "급락", "이슈", "모멘텀", "배경", "회사", "실적발표", "들어가도", "매수", "타점", "손절"];
-        var quant = ["통과", "탈락", "임박", "관왕", "대가", "지표"];
-        var has = function (w) {{ return q.indexOf(w) !== -1; }};
-        return external.some(has) || !quant.some(has);
-      }}
-
       function buildLiveContextSummary() {{
         var all = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
         var slot5Desc = state.slot5Master === "greenblatt"
@@ -1204,7 +1293,6 @@ full_html = f"""<!DOCTYPE html>
           lines.push("- 종목: " + s.name + " (" + s.ticker + ", " + s.market + " " + (s.indices || []).join("/") + ")");
           lines.push("- 현재가: " + fmtPrice(s.price, s.market) + " (전일대비 " + fmtPct(s.changePct, true) + ", 최근 6거래일 등락: " + fmtPct(s.ret6d, true) + ", 최근 20거래일 등락: " + fmtPct(s.ret20d, true) + ")");
           if (s.mcapEok) lines.push("- 현재 시가총액: 약 " + s.mcapEok.toLocaleString() + "억 원");
-          if (s.alertMsg) lines.push("- 시장경보 상태: " + s.alertMsg);
           lines.push("- 5대 대가 판정: " + getDynamicPassCount(s) + "/5관왕 " + JSON.stringify(s.statuses));
           lines.push("- 밸류에이션(실시간 시총 기준): PER=" + s.per + ", PBR=" + s.pbr + ", PSR=" + s.psr + ", PEGY=" + s.pegy + ", ROE=" + s.roe + "%, ROIC=" + s.roic + "%, 이익수익률EY=" + s.earningsYield + "%, 부채비율=" + s.debtRatio + "%, 분기EPS성장=" + s.epsGrowthQ + "%, 매출성장=" + s.revGrowth + "%");
           lines.push("- 차트/이평선/수급: RS=" + Math.round(s.rsRating) + ", 50일선=" + fmtPrice(s.ma50, s.market) + " (괴리 " + fmtPct(s.ma50GapPct, true) + "), 150일선=" + fmtPrice(s.ma150, s.market) + ", 200일선=" + fmtPrice(s.ma200, s.market) + " (괴리 " + fmtPct(s.ma200GapPct, true) + "), 52주고가=" + fmtPrice(s.high52w, s.market) + ", 20일피벗=" + fmtPrice(s.pivotPrice, s.market) + " (피벗괴리 " + fmtPct(s.pivotGapPct, true) + "), 거래량배수=" + s.volRatio + "x");
@@ -1233,22 +1321,20 @@ full_html = f"""<!DOCTYPE html>
           state.ai.messages.push({{ role: "user", text: q }}, {{ role: "assistant", text: "⚠ Gemini API 키가 설정되지 않았습니다." }});
           state.ai.input = ""; renderAiDrawer(); return;
         }}
-        var isStage2 = detectNeedsExternalResearch(q);
-        state.ai.messages.push({{ role: "user", text: q, modeTag: isStage2 ? "🎯 실전 타점·리스크·재료 정밀 분석" : "📊 5대 대가 정량·차트 분석" }});
+        state.ai.messages.push({{ role: "user", text: q, modeTag: "🎯 실전 타점·리스크·재료 정밀 분석" }});
         state.ai.input = ""; state.ai.loading = true; renderAiDrawer();
 
         var today = new Date().toLocaleDateString("ko-KR", {{ timeZone: "Asia/Seoul" }});
         var s = state.selectedStock;
         var context = buildLiveContextSummary();
-        if (isStage2 && s) context = context.split("[전종목 스캔 상위 주도주 요약]")[0];
+        if (s) context = context.split("[전종목 스캔 상위 주도주 요약]")[0];
 
         var sysPrompt = [
           "오늘은 " + today + "입니다. 당신은 월스트리트 및 여의도 프랍 트레이딩 데스크 출신의 수석 퀀트·매매 전략 애널리스트입니다.",
-          "사용자의 질문에 서론이나 '단정적으로 답변드릴 수 없습니다', '신중히 판단하시기 바랍니다' 같은 교과서적 양비론·면책 문구를 절대 쓰지 말고 첫 문장부터 핵심 결론으로 직설적으로 답하세요.",
-          "특히 '들어가도 되냐', '매수 타점', '전망'을 물으면 아래 규칙대로 구체적 숫자를 대면서 분석하세요:",
+          "서론이나 '단정적으로 답변드릴 수 없습니다', '신중히 판단하시기 바랍니다' 같은 교과서적 양비론·면책 문구를 절대 쓰지 말고 첫 문장부터 핵심 결론으로 직설적으로 답하세요.",
           "1) [현재 위치 & 과열/밸류 진단]: 현재가, 최근 6거래일/20거래일 급등폭, 50일선·200일선 이격도(%), 실시간 PER·PSR·EY 수치를 근거로 지금이 추격 매수 위험 구간인지 눌림목/돌파 초입인지 명확히 판정하세요.",
           "2) [재료·공시·수급 체크]: 제공된 최신 뉴스·공시 헤드라인과 거래량 배수(volRatio)를 바탕으로 상승 재료의 강도와 수급 지속성을 짚어주세요.",
-          "3) [실전 진입·손절·비중 전략]: 추격 자제 후 눌림목 대기 가격대(예: 5일선/20일선/50일선 부근 구체적 원/$ 가격)와 오닐(-8%)·리버모어(-10%) 기준 구체적 손절 가격(원/$)을 제시하세요.",
+          "3) [실전 진입·손절·비중 전략]: 추격 자제 후 눌림목 대기 가격대와 오닐(-8%)·리버모어(-10%) 기준 구체적 손절 가격(원/$)을 제시하세요.",
           "4) 확인되지 않은 뉴스나 수치는 절대 지어내지 말고, 없는 항목은 '데이터 없음'으로 간결히 표기하세요. 한국어로 1,500자 이내 불릿 정리.",
           s ? ("현재 질문 대상 종목은 " + s.name + "(" + s.ticker + ")입니다.") : "",
           "\\n" + context
@@ -1261,8 +1347,7 @@ full_html = f"""<!DOCTYPE html>
 
         var models = ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview"];
         var errors = [], reply = "", sources = [], usedModel = "";
-        var trySearchFirst = Boolean(state.ai.forceResearch);
-        var passes = trySearchFirst ? [true, false] : [false];
+        var passes = state.ai.forceResearch ? [true, false] : [false];
 
         for (var p = 0; p < passes.length && !reply; p++) {{
           for (var i = 0; i < models.length && !reply; i++) {{
@@ -1344,9 +1429,6 @@ full_html = f"""<!DOCTYPE html>
         var inpEl = document.getElementById("ai-chat-input"); if (inpEl && !state.ai.loading) inpEl.focus();
       }}
 
-      // =========================================================
-      // 5대 대가 아바타 & 검증 로직
-      // =========================================================
       function getMasterAvatarSvg(id, sizeCls) {{
         var cls = sizeCls || "w-11 h-11";
         if (id === "oneil") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-emerald-500/70 bg-emerald-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#064E3B\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#10B981\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F1C27D\\"/><path d=\\"M20 24c1-9 7-13 12-13 7 0 11 5 12 12-4-3-8-4-12-4s-8 1-12 5z\\" fill=\\"#CBD5E1\\"/><rect x=\\"23\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><rect x=\\"34\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><line x1=\\"30\\" y1=\\"26\\" x2=\\"34\\" y2=\\"26\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/></svg>";
@@ -1603,7 +1685,7 @@ full_html = f"""<!DOCTYPE html>
 
         var scanSt = window.__MS_DATA__.SCAN_STATUS || {{ running: false, krDone: 0, krTotal: 0, usDone: 0, usTotal: 0 }};
         var krDirCnt = scanSt.krTotal || 2500;
-        var usDirCnt = scanSt.usTotal || 550;
+        var usDirCnt = scanSt.usTotal || 524;
         var marketStocks = state.stocksByMarket[state.market] || [];
         var meta = state.metaByMarket[state.market];
         var indexScoped = getIndexScoped(marketStocks);
@@ -1878,7 +1960,6 @@ full_html = f"""<!DOCTYPE html>
       searchInp.addEventListener("focus", function (e) {{ if (e.target.value.trim()) renderSearchDropdown(e.target.value); }});
       searchInp.addEventListener("keydown", function (e) {{ if (e.key === "Enter") handleSearchSubmit(); }});
 
-      // 초기 렌더링 및 ?open= 파라미터 자동 선택
       var openId = window.__MS_DATA__.OPEN;
       if (openId) {{
         var foundInit = state.stocksByMarket.KR.concat(state.stocksByMarket.US).find(function (x) {{ return x.id === openId; }});

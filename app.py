@@ -82,7 +82,7 @@ def is_valid_kr_common_stock(code, name):
     return True
 
 # =========================================================
-# 3. 기본 디렉토리 상수 및 국내·해외 전종목 수집 (네이버 모바일 API + KIND + 내장 안전망)
+# 3. 기본 디렉토리 상수 및 국내·해외 전종목 수집
 # =========================================================
 BUILTIN_KR_MASTER = [
     ("005930", "삼성전자", "KOSPI"), ("000660", "SK하이닉스", "KOSPI"), ("373220", "LG에너지솔루션", "KOSPI"),
@@ -238,7 +238,6 @@ def first_of(*vals):
     return None
 
 def fetch_naver_mobile_market_page(args):
-    """해외 서버 IP에서도 안정적으로 열리는 네이버 모바일 시총 JSON API로 전종목 수집"""
     mkt, page = args
     out = []
     try:
@@ -271,10 +270,8 @@ def fetch_naver_mobile_market_page(args):
 
 @st.cache_data(ttl=3600 * 6)
 def get_all_market_directories():
-    """국내 전종목(네이버 모바일 API + KIND + 내장 안전망) & 미국 전종목 디렉토리 구축"""
     kr_map = {}
 
-    # 1순위: 네이버 모바일 시가총액 JSON API (KOSPI 1~12p, KOSDAQ 1~20p -> 각 100개씩 최대 3,200개 스캔)
     tasks = [("KOSPI", p) for p in range(1, 13)] + [("KOSDAQ", p) for p in range(1, 21)]
     with ThreadPoolExecutor(max_workers=16) as ex:
         for rows in ex.map(fetch_naver_mobile_market_page, tasks):
@@ -283,7 +280,6 @@ def get_all_market_directories():
                 if cd not in kr_map:
                     kr_map[cd] = item
 
-    # 2순위: KRX KIND 상장법인 목록 교차 보완
     if len(kr_map) < 500:
         try:
             kind_url = "https://kind.krx.co.kr/corpgeneral/corpList.do?method=download&searchType=13"
@@ -304,7 +300,6 @@ def get_all_market_directories():
         except Exception:
             pass
 
-    # 3순위: 내장 핵심 마스터 안전망 (절대 0개가 되지 않도록 보장)
     for code, name, mkt in BUILTIN_KR_MASTER:
         if code not in kr_map:
             kr_map[code] = {
@@ -312,7 +307,6 @@ def get_all_market_directories():
                 "indices": [mkt], "searchKeys": f"{code} {name}".upper()
             }
 
-    # 미국 전종목 (S&P 500 + NASDAQ-100 + 성장주)
     us_map = {}
     for sym, eng, sec, idxs in EXTRA_US_TICKERS:
         ko = US_KO_NAMES.get(sym, "")
@@ -356,7 +350,7 @@ def get_all_market_directories():
     return list(kr_map.values()), list(us_map.values())
 
 # =========================================================
-# 4. 전종목 고속 배치 스캐너 + 영구 캐시(.full_scan_cache.json) + 개별 상세 즉시 로드
+# 4. 전종목 고속 배치 스캐너 + 영구 캐시 + 일봉 차트 내장
 # =========================================================
 SCAN_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".full_scan_cache.json")
 
@@ -565,6 +559,14 @@ def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
         else:
             break
 
+    bars_list = [
+        {"date": f"{r[0][:4]}-{r[0][4:6]}-{r[0][6:8]}", "open": round(r[1], 2), "high": round(r[2], 2),
+         "low": round(r[3], 2), "close": round(r[4], 2), "volume": r[5]}
+        for r in rows
+    ]
+    if bars_list:
+        bars_list[-1]["close"] = round(price, 2)
+
     return {
         "id": f"KR:{code}", "market": "KR", "exchange": indices[0], "session": "KRX",
         "ticker": code, "name": name, "engName": name, "sector": "KRX 보통주", "indices": indices,
@@ -577,7 +579,8 @@ def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
         "rsRating": round(rs_rating, 1), "ma50": round(ma50, 2), "ma150": round(ma150, 2), "ma200": round(ma200, 2),
         "ma200Slope": round(ma200_slope, 4), "ma200GapPct": round(ma200_gap, 2), "high52w": round(high52, 2), "low52w": round(low52, 2),
         "volW": round(vol_w, 2), "volM": round(vol_m, 2), "pivotPrice": round(pivot_price, 2), "pivotGapPct": round(pivot_gap, 2),
-        "volRatio": round(vol_ratio, 2), "trendScore": trend_score, "statuses": statuses, "passCount": pass_cnt, "pipelineStage": pipe_stage
+        "volRatio": round(vol_ratio, 2), "trendScore": trend_score, "statuses": statuses, "passCount": pass_cnt, "pipelineStage": pipe_stage,
+        "bars": bars_list
     }
 
 def scan_one_us_stock(meta_item, df_bars, bench_ret_6m, now_str):
@@ -695,6 +698,12 @@ def scan_one_us_stock(meta_item, df_bars, bench_ret_6m, now_str):
         else:
             break
 
+    bars_list = [
+        {"date": str(dt)[:10], "open": round(float(r["Open"]), 2), "high": round(float(r["High"]), 2),
+         "low": round(float(r["Low"]), 2), "close": round(float(r["Close"]), 2), "volume": float(r["Volume"])}
+        for dt, r in df_bars.iterrows()
+    ]
+
     return {
         "id": f"US:{sym}", "market": "US", "exchange": indices[0], "session": "US",
         "ticker": sym, "name": name, "engName": name, "sector": sector, "indices": indices,
@@ -707,7 +716,8 @@ def scan_one_us_stock(meta_item, df_bars, bench_ret_6m, now_str):
         "rsRating": round(rs_rating, 1), "ma50": round(ma50, 2), "ma150": round(ma150, 2), "ma200": round(ma200, 2),
         "ma200Slope": round(ma200_slope, 4), "ma200GapPct": round(ma200_gap, 2), "high52w": round(high52, 2), "low52w": round(low52, 2),
         "volW": round(vol_w, 2), "volM": round(vol_m, 2), "pivotPrice": round(pivot_price, 2), "pivotGapPct": round(pivot_gap, 2),
-        "volRatio": round(vol_ratio, 2), "trendScore": trend_score, "statuses": statuses, "passCount": pass_cnt, "pipelineStage": pipe_stage
+        "volRatio": round(vol_ratio, 2), "trendScore": trend_score, "statuses": statuses, "passCount": pass_cnt, "pipelineStage": pipe_stage,
+        "bars": bars_list
     }
 
 @st.cache_resource
@@ -811,34 +821,6 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
     t = threading.Thread(target=worker, daemon=True)
     t.start()
 
-@st.cache_data(ttl=600)
-def fetch_detail_chart_and_news(mkt, ticker):
-    bars, news = [], []
-    if mkt == "KR":
-        rows = fetch_naver_bars_fast(ticker, count=950)
-        if rows:
-            bars = [
-                {"date": f"{r[0][:4]}-{r[0][4:6]}-{r[0][6:8]}", "open": round(r[1], 2), "high": round(r[2], 2),
-                 "low": round(r[3], 2), "close": round(r[4], 2), "volume": r[5]}
-                for r in rows
-            ]
-        news = fetch_kr_news_and_disclosures(ticker)
-    else:
-        try:
-            df = yf.download(ticker, period="4y", progress=False, auto_adjust=True)
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-            df = df.dropna(subset=["Close"])
-            bars = [
-                {"date": str(dt)[:10], "open": round(float(r["Open"]), 2), "high": round(float(r["High"]), 2),
-                 "low": round(float(r["Low"]), 2), "close": round(float(r["Close"]), 2), "volume": float(r["Volume"])}
-                for dt, r in df.iterrows()
-            ]
-        except Exception:
-            pass
-        news = fetch_us_news(ticker)
-    return bars, news
-
 # =========================================================
 # 5. 실행 및 프론트엔드 페이로드 조립
 # =========================================================
@@ -911,10 +893,10 @@ if query_str:
     else:
         lookup_warn = f"'{query_str}' 종목을 전종목 디렉토리에서 찾지 못했습니다."
 
-detail_bars, detail_news = [], []
+detail_news = {}
 if open_id and ":" in open_id:
     d_mkt, d_tk = open_id.split(":", 1)
-    detail_bars, detail_news = fetch_detail_chart_and_news(d_mkt, d_tk)
+    detail_news[d_tk] = fetch_kr_news_and_disclosures(d_tk) if d_mkt == "KR" else fetch_us_news(d_tk)
 
 kr_stocks_list = list(store["KR"].values())
 us_stocks_list = list(store["US"].values())
@@ -933,8 +915,7 @@ payload_json = json.dumps({
         "verifiedDb": {"updatedAt": store["updatedAt"], "stocks": us_stocks_list}
     },
     "DIR": kr_dir + us_dir,
-    "DETAIL_BARS": {open_id.split(":")[1]: detail_bars} if (open_id and ":" in open_id) else {},
-    "DETAIL_NEWS": {open_id.split(":")[1]: detail_news} if (open_id and ":" in open_id) else {},
+    "DETAIL_NEWS": detail_news,
     "SCAN_STATUS": {
         "running": store["running"],
         "krDone": len(kr_stocks_list),
@@ -949,7 +930,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False).replace("</", "<\\/")
 
 # =========================================================
-# 6. 프론트엔드
+# 6. 프론트엔드 (클릭 즉시 차트 표출 + 전종목 스캔)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -1134,16 +1115,6 @@ full_html = f"""<!DOCTYPE html>
         renderMain();
         window.scrollTo({{ top: 0, behavior: "smooth" }});
         if (state.ai.open) renderAiDrawer();
-
-        var hasDetail = window.__MS_DATA__.DETAIL_BARS && window.__MS_DATA__.DETAIL_BARS[stockObj.ticker] && window.__MS_DATA__.DETAIL_BARS[stockObj.ticker].length > 0;
-        if (!hasDetail) {{
-          try {{
-            var u = new URL(window.parent.location.href);
-            u.searchParams.set("open", stockObj.id);
-            u.searchParams.delete("q");
-            window.parent.location.href = u.toString();
-          }} catch (e) {{}}
-        }}
       }}
 
       function openStockByTickerOrQuery(tickerOrQuery, mktHint, nameHint) {{
@@ -1591,9 +1562,9 @@ full_html = f"""<!DOCTYPE html>
         var box = document.getElementById("lw_chart_box");
         if (!box || !stock || !window.LightweightCharts) return;
         if (chartInstance) {{ try {{ chartInstance.remove(); }} catch (e) {{}} chartInstance = null; }}
-        var bars = (window.__MS_DATA__.DETAIL_BARS && window.__MS_DATA__.DETAIL_BARS[stock.ticker]) || [];
+        var bars = (stock.bars && stock.bars.length > 0) ? stock.bars : [];
         if (bars.length === 0) {{
-          box.textContent = "4년 상세 일봉 데이터를 불러오는 중입니다...";
+          box.innerHTML = "<div class=\\"text-center space-y-2\\"><div class=\\"fv-text-sub font-bold\\">차트 데이터가 아직 캐시에 없습니다.</div><button type=\\"button\\" data-action=\\"force-rescan\\" class=\\"px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold\\">🔄 전종목 재스캔으로 차트 채우기</button></div>";
           return;
         }}
         box.textContent = "";

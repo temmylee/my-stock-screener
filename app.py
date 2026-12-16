@@ -930,7 +930,7 @@ payload_json = json.dumps({
 }, ensure_ascii=False).replace("</", "<\\/")
 
 # =========================================================
-# 6. 프론트엔드 (클릭 즉시 차트 표출 + 전종목 스캔)
+# 6. 프론트엔드 (클릭 즉시 차트 표출 + Gemini AI + 3년 백테스트)
 # =========================================================
 full_html = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -1004,6 +1004,7 @@ full_html = f"""<!DOCTYPE html>
         <div class="flex flex-wrap items-center gap-2 shrink-0">
           <button id="theme-toggle-btn" type="button" data-action="toggle-theme" class="px-3 py-2 rounded-xl text-xs font-extrabold fv-card fv-text-main hover:opacity-85 transition-all">🌙 다크(오닉스)</button>
           <button id="toggle-ai-btn" type="button" data-action="toggle-ai-drawer" class="px-3 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white transition-all shadow-sm">✨ Gemini AI 질문</button>
+          <button id="open-backtest-btn" type="button" data-action="open-portfolio-backtest" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 fv-gold transition-colors">📊 백테스트</button>
           <button id="toggle-guide-btn" type="button" class="hidden sm:inline-flex px-3 py-2 rounded-xl text-xs font-semibold fv-card fv-text-sub hover:opacity-80 transition-colors">⚙ 5대 기준</button>
           <button id="scan-sync-btn" type="button" data-action="sync-scan" class="px-3 py-2 rounded-xl text-xs font-bold fv-card fv-blue hover:opacity-80 transition-colors" title="백그라운드 전종목 스캔 누적 결과 반영">↻ 스캔반영 ({len(kr_stocks_list):,}/{len(kr_dir):,})</button>
         </div>
@@ -1028,6 +1029,7 @@ full_html = f"""<!DOCTYPE html>
     <span>종목 클릭 시 투자지표와 일봉 차트가 즉시 표출됩니다.</span>
   </footer>
 
+  <div id="backtest-modal-root" style="display:none;" class="hidden fixed inset-0 z-[100] bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"></div>
   <div id="ai-drawer-root" style="display:none;" class="fixed top-0 right-0 bottom-0 z-[110] w-full sm:w-[450px] fv-card border-l border-indigo-500/40 shadow-2xl flex flex-col pb-12"></div>
 
   <script>
@@ -1059,7 +1061,8 @@ full_html = f"""<!DOCTYPE html>
           apiKey: window.__MS_DATA__.GEMINI_KEY || localStorage.getItem("fv_gemini_key") || "",
           forceResearch: false, input: "", loading: false,
           messages: [{{ role: "assistant", text: "안녕하세요! FitValue Investing 실전 트레이딩 AI 애널리스트입니다.\\n\\n• 국내·해외 전종목 스캔 결과에서 종목을 선택한 뒤 '들어가도 될까?', '손절가와 타점은?', '급등 이유와 뉴스 알려줘'처럼 질문해 보세요." }}]
-        }}
+        }},
+        backtest: {{ open: false, mode: "PORTFOLIO", market: "KR", strategyKey: "CROWN3", sampleLimit: 20, ticker: "", name: "", selectedMaster: "fisher", loading: false, error: "", result: null }}
       }};
 
       function getActiveMasterKeys() {{ return ["oneil", "lynch", "minervini", "livermore", state.slot5Master]; }}
@@ -1620,6 +1623,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("    <div class=\\"flex items-center gap-3\\">");
         html.push("      <div class=\\"text-right tabular-nums mr-1\\"><div class=\\"text-2xl font-extrabold fv-text-main\\">" + fmtPrice(stock.price, stock.market) + "</div><div class=\\"text-xs font-bold " + (isNum(stock.changePct) && stock.changePct >= 0 ? "fv-up" : "fv-down") + "\\">" + fmtPct(stock.changePct, true) + "</div></div>");
         html.push("      <button type=\\"button\\" data-action=\\"ask-ai-about-stock\\" class=\\"px-3.5 py-2.5 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm\\">✨ AI 분석 질문</button>");
+        html.push("      <button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(stock.ticker) + "\\" data-name=\\"" + esc(stock.name) + "\\" data-market=\\"" + esc(stock.market) + "\\" class=\\"px-3.5 py-2.5 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 fv-gold\\">📊 일봉 백테스트</button>");
         html.push("    </div>");
         html.push("  </div>");
 
@@ -1644,6 +1648,244 @@ full_html = f"""<!DOCTYPE html>
         }}
         html.push("  </div></div>");
         return html.join("\\n");
+      }}
+
+      // =========================================================
+      // 5대 대가 백테스터
+      // =========================================================
+      function getMasterBtSpecs() {{
+        var slot5Bt = state.slot5Master === "greenblatt"
+          ? {{ id: "greenblatt", name: "조엘 그린블라트", tag: "마법공식 · 자본효율 가치", buyRule: "매수: 200일선 위 우량가치 돌파 20% 진입 → +10%시 +10% 추가 (최대 30%)", sellRule: "청산: 200일 장기 추세선 이탈 또는 목표 수익률 +40% 도달 시 청산", ring: "ring-2 ring-teal-500 border-teal-500", badgeCls: "fv-purple" }}
+          : {{ id: "fisher", name: "켄 피셔", tag: "PSR · 슈퍼스톡 가치추세", buyRule: "매수: 200일선 위 50일선 돌파 20% 진입 → +10% 상승 시 +10% 추가 (최대 30%)", sellRule: "청산: 200일 장기 추세선 이탈 또는 목표 수익률 +45% 도달 시 청산", ring: "ring-2 ring-purple-500 border-purple-500", badgeCls: "fv-purple" }};
+        return [
+          {{ id: "oneil", name: "윌리엄 오닐", tag: "CAN SLIM · 역피라미드", buyRule: "매수: 12.5% 진입 → +2.5%시 +7.5% → +5%시 +5% (최대 25%)", sellRule: "청산: -8% 손절 · +25% 익절 (3주내 +20%시 8주 보유 후 50일선)", ring: "ring-2 ring-emerald-500 border-emerald-500", badgeCls: "fv-up" }},
+          {{ id: "lynch", name: "피터 린치", tag: "GARP · 확신 분할", buyRule: "매수: 15% 진입 → 200일선 위 -5% 눌림/또는 +8%시 +10% (최대 25%)", sellRule: "청산: 기계적 % 손절 없음 · 200일 장기 추세선 이탈까지 보유", ring: "ring-2 ring-amber-500 border-amber-500", badgeCls: "fv-gold" }},
+          {{ id: "minervini", name: "마크 미너비니", tag: "SEPA · 2단 파일럿", buyRule: "매수: 12.5% 파일럿 진입 → +4% 상승 확인 시 +12.5% 불타기 (최대 25%)", sellRule: "청산: -7% 타이트 손절 · +15%시 본절(0%) 보호 · 20일선 이탈", ring: "ring-2 ring-blue-500 border-blue-500", badgeCls: "fv-blue" }},
+          {{ id: "livermore", name: "제시 리버모어", tag: "원전 3단 프로빙", buyRule: "매수: 5% 정찰병 → +3%시 +10% → +7%시 +10% 불타기 (최대 25%)", sellRule: "청산: -10% 엄격 손절 · 고점 원데이 리버설 또는 50일선 이탈", ring: "ring-2 ring-rose-500 border-rose-500", badgeCls: "fv-down" }},
+          slot5Bt
+        ];
+      }}
+
+      function getBtStrategyList() {{
+        var s5Name = state.slot5Master === "greenblatt" ? "그린블라트 마법공식" : "켄 피셔 PSR";
+        return [
+          {{ key: "SHORT_TREND", label: "🚀 단기추세추종 (당일 수급·돌파)" }},
+          {{ key: "CROWN3", label: "3관왕 이상 (자유조합)" }}, {{ key: "CROWN2", label: "2관왕 이상 (자유조합)" }},
+          {{ key: "SLOT5_PASS", label: s5Name + " 통과 종목군" }}, {{ key: "LYNCH_SLOT5", label: "린치 + " + s5Name + " 동시 통과" }},
+          {{ key: "PIPE3", label: "1·2·3단계 순차 통과" }}, {{ key: "CURRENT", label: "현재 화면 필터 종목" }}
+        ];
+      }}
+
+      function getBacktestStrategyStocks(market, strategyKey) {{
+        var base = state.stocksByMarket[market] || [], s5 = state.slot5Master, list = [];
+        if (strategyKey === "SHORT_TREND") list = base.filter(isShortTermTrendMomentum);
+        else if (strategyKey === "PIPE3") list = base.filter(function (s) {{ return getDynamicPipelineStage(s) >= 3; }});
+        else if (strategyKey === "CROWN3") list = base.filter(function (s) {{ return getDynamicPassCount(s) >= 3; }});
+        else if (strategyKey === "CROWN2") list = base.filter(function (s) {{ return getDynamicPassCount(s) >= 2; }});
+        else if (strategyKey === "SLOT5_PASS") list = base.filter(function (s) {{ return s.statuses && s.statuses[s5] === "PASS"; }});
+        else if (strategyKey === "LYNCH_SLOT5") list = base.filter(function (s) {{ return s.statuses && s.statuses.lynch === "PASS" && s.statuses[s5] === "PASS"; }});
+        else list = market === state.market ? getFilteredStocks(base) : base.slice();
+        list.sort(function (a, b) {{ return (getDynamicPassCount(b) - getDynamicPassCount(a)) || ((b.rsRating || 0) - (a.rsRating || 0)); }});
+        return list;
+      }}
+
+      function calcSmaAt(bars, idx, period) {{ if (idx < period - 1) return null; var s = 0; for (var i = idx - period + 1; i <= idx; i++) s += bars[i].close; return s / period; }}
+      function calcAvgVolAt(bars, idx, period) {{ if (idx < period) return null; var s = 0; for (var i = idx - period; i < idx; i++) s += (bars[i].volume || 0); return s / period; }}
+      function calcPrevHighAt(bars, idx, period) {{ if (idx < period) return null; var hi = 0; for (var i = idx - period; i < idx; i++) if (bars[i].high > hi) hi = bars[i].high; return hi; }}
+      function getSimStartIdx(bars) {{ return bars.length > 210 ? 200 : Math.min(20, Math.floor(bars.length / 3)); }}
+
+      function simulateMasterOnBars(masterId, stockInfo, bars) {{
+        var trades = [];
+        if (!Array.isArray(bars) || bars.length < 25) return trades;
+        var startIdx = getSimStartIdx(bars);
+        var pos = null, cooldownUntil = -1;
+        function addFill(i, w) {{ var px = bars[i].close; pos.avgPrice = (pos.avgPrice * pos.weight + px * w) / (pos.weight + w); pos.weight += w; pos.fills.push({{ date: bars[i].date, price: px, w: w }}); }}
+        function closePos(i, px, reason) {{ trades.push({{ ticker: stockInfo.ticker, name: stockInfo.name, entryDate: pos.entryDate, exitDate: bars[i].date, exitPx: px, fills: pos.fills, planWeight: pos.weight, reason: reason, open: false }}); pos = null; cooldownUntil = i + 5; }}
+        function stopPx(bar, px) {{ return isNum(bar.open) && bar.open > 0 ? Math.min(px, bar.open) : px; }}
+        function targetPx(bar, px) {{ return isNum(bar.open) && bar.open > 0 ? Math.max(px, bar.open) : px; }}
+
+        for (var i = startIdx; i < bars.length; i++) {{
+          var bar = bars[i], sma20 = calcSmaAt(bars, i, 20), sma50 = calcSmaAt(bars, i, 50), sma200 = calcSmaAt(bars, i, 200), avgVol20 = calcAvgVolAt(bars, i, 20), prevHigh20 = calcPrevHighAt(bars, i, 20), close = bar.close;
+          if (!pos) {{
+            if (i < cooldownUntil) continue;
+            if (!(sma50 !== null && close > sma50 && (sma200 === null || close > sma200))) continue;
+            var isBreakout = prevHigh20 !== null && close >= prevHigh20 * 0.995, volSurge = avgVol20 !== null && avgVol20 > 0 ? (bar.volume >= avgVol20 * 1.25) : true, initW = 0;
+            if (masterId === "lynch") {{ if (close > sma50 && isBreakout) initW = 0.15; }}
+            else if (masterId === "fisher" || masterId === "greenblatt") {{ if (close > sma50) initW = 0.20; }}
+            else if (isBreakout && volSurge) initW = masterId === "livermore" ? 0.05 : 0.125;
+            if (initW > 0) pos = {{ entryIdx: i, entryDate: bar.date, avgPrice: close, weight: initW, stage: 1, peak: close, added: false, hold8w: false, beProtect: false, fills: [{{ date: bar.date, price: close, w: initW }}] }};
+            continue;
+          }}
+          if (bar.high > pos.peak) pos.peak = bar.high;
+          var heldDays = i - pos.entryIdx, currRet = (close - pos.avgPrice) / pos.avgPrice, lowRet = (bar.low - pos.avgPrice) / pos.avgPrice, highRet = (bar.high - pos.avgPrice) / pos.avgPrice;
+          if (masterId === "oneil") {{
+            if (heldDays <= 15 && highRet >= 0.20) pos.hold8w = true;
+            if (lowRet <= -0.08) {{ closePos(i, stopPx(bar, pos.avgPrice * 0.92), "-8% 손절"); continue; }}
+            if (!pos.hold8w && highRet >= 0.25) {{ closePos(i, targetPx(bar, pos.avgPrice * 1.25), "+25% 목표익절"); continue; }}
+            if (pos.hold8w && heldDays >= 40 && sma50 !== null && close < sma50) {{ closePos(i, close, "8주보유 후 50일선 이탈"); continue; }}
+            if (pos.stage === 1 && currRet >= 0.025) {{ addFill(i, 0.075); pos.stage = 2; }} else if (pos.stage === 2 && currRet >= 0.05) {{ addFill(i, 0.05); pos.stage = 3; }}
+          }} else if (masterId === "lynch") {{
+            if (sma200 !== null && close < sma200 && heldDays >= 5) {{ closePos(i, close, "200일선 이탈"); continue; }}
+            if (!pos.added && (currRet <= -0.05 || currRet >= 0.08)) {{ addFill(i, 0.10); pos.added = true; }}
+          }} else if (masterId === "fisher" || masterId === "greenblatt") {{
+            var tpTarget = masterId === "greenblatt" ? 0.40 : 0.45;
+            if (highRet >= tpTarget) {{ closePos(i, targetPx(bar, pos.avgPrice * (1 + tpTarget)), "+" + Math.round(tpTarget * 100) + "% 목표 익절"); continue; }}
+            if (sma200 !== null && close < sma200 * 0.95 && heldDays >= 10) {{ closePos(i, close, "200일 추세선 이탈"); continue; }}
+            if (!pos.added && currRet >= 0.10) {{ addFill(i, 0.10); pos.added = true; }}
+          }} else if (masterId === "minervini") {{
+            if (highRet >= 0.15) pos.beProtect = true;
+            if (lowRet <= -0.07) {{ closePos(i, stopPx(bar, pos.avgPrice * 0.93), "-7% 손절"); continue; }}
+            if (pos.beProtect && lowRet <= 0) {{ closePos(i, stopPx(bar, pos.avgPrice), "본절(0%) 보호"); continue; }}
+            if (heldDays >= 5 && sma20 !== null && close < sma20) {{ closePos(i, close, "20일선 이탈"); continue; }}
+            if (pos.stage === 1 && currRet >= 0.04) {{ addFill(i, 0.125); pos.stage = 2; }}
+          }} else {{
+            var prevBar = bars[i - 1], oneDayRev = heldDays >= 5 && bar.high >= pos.peak * 0.99 && prevBar && close < prevBar.low && avgVol20 !== null && bar.volume >= avgVol20 * 1.6;
+            if (lowRet <= -0.10) {{ closePos(i, stopPx(bar, pos.avgPrice * 0.90), "-10% 손절"); continue; }}
+            if (oneDayRev) {{ closePos(i, close, "원데이 리버설"); continue; }}
+            if (heldDays >= 5 && sma50 !== null && close < sma50) {{ closePos(i, close, "50일선 이탈"); continue; }}
+            if (pos.stage === 1 && currRet >= 0.03) {{ addFill(i, 0.10); pos.stage = 2; }} else if (pos.stage === 2 && currRet >= 0.07) {{ addFill(i, 0.10); pos.stage = 3; }}
+          }}
+        }}
+        if (pos) {{ var lastBar = bars[bars.length - 1]; trades.push({{ ticker: stockInfo.ticker, name: stockInfo.name, entryDate: pos.entryDate, exitDate: lastBar.date, exitPx: lastBar.close, fills: pos.fills, planWeight: pos.weight, reason: "보유중(평가)", open: true }}); }}
+        return trades;
+      }}
+
+      function runMasterPortfolio(plans, barsByTicker) {{
+        var closeByTicker = {{}}, dateSet = {{}};
+        for (var tk in barsByTicker) {{
+          var m = {{}}, bs = barsByTicker[tk], sIdx = getSimStartIdx(bs);
+          var simStart = bs[sIdx];
+          for (var b = 0; b < bs.length; b++) {{ m[bs[b].date] = bs[b].close; if (simStart && bs[b].date >= simStart.date) dateSet[bs[b].date] = true; }}
+          closeByTicker[tk] = m;
+        }}
+        var dates = Object.keys(dateSet).sort(), fillsByDate = {{}}, exitsByDate = {{}};
+        for (var p = 0; p < plans.length; p++) {{
+          var pl = plans[p]; pl.idx = p;
+          for (var f = 0; f < pl.fills.length; f++) (fillsByDate[pl.fills[f].date] = fillsByDate[pl.fills[f].date] || []).push({{ plan: pl, fill: pl.fills[f], first: f === 0 }});
+          if (!pl.open) (exitsByDate[pl.exitDate] = exitsByDate[pl.exitDate] || []).push(pl);
+        }}
+        var cash = 1, equity = 1, peak = 1, mdd = 0, holdings = {{}}, lastClose = {{}}, executed = [];
+        for (var d = 0; d < dates.length; d++) {{
+          var dt = dates[d];
+          for (var t2 in closeByTicker) if (closeByTicker[t2][dt] !== undefined) lastClose[t2] = closeByTicker[t2][dt];
+          var exits = exitsByDate[dt] || [];
+          for (var e = 0; e < exits.length; e++) {{ var h = holdings[exits[e].idx]; if (!h) continue; h.exitValue = h.shares * exits[e].exitPx; cash += h.exitValue; executed.push(h); delete holdings[exits[e].idx]; }}
+          var fills = fillsByDate[dt] || [];
+          for (var q = 0; q < fills.length; q++) {{
+            var ev = fills[q], hh = holdings[ev.plan.idx];
+            if (!ev.first && !hh) continue;
+            var amount = Math.min(ev.fill.w * equity, cash);
+            if (amount < equity * 0.005) continue;
+            if (!hh) {{ hh = {{ plan: ev.plan, shares: 0, cost: 0, entryEquity: equity }}; holdings[ev.plan.idx] = hh; }}
+            hh.shares += amount / ev.fill.price; hh.cost += amount; cash -= amount;
+          }}
+          var mv = 0;
+          for (var hk in holdings) {{ var hd = holdings[hk], lc = lastClose[hd.plan.ticker]; mv += isNum(lc) ? hd.shares * lc : hd.cost; }}
+          equity = cash + mv; if (equity > peak) peak = equity;
+          var ddv = ((equity - peak) / peak) * 100; if (ddv < mdd) mdd = ddv;
+        }}
+        for (var hk2 in holdings) {{ var ho = holdings[hk2], lc2 = lastClose[ho.plan.ticker]; ho.exitValue = ho.shares * (isNum(lc2) ? lc2 : ho.plan.exitPx); executed.push(ho); }}
+        var trades = executed.map(function (x) {{ return {{ ticker: x.plan.ticker, name: x.plan.name, entryDate: x.plan.entryDate, exitDate: x.plan.exitDate, rawRetPct: x.cost > 0 ? (x.exitValue / x.cost - 1) * 100 : 0, reason: x.plan.reason }}; }});
+        trades.sort(function (a, b) {{ return String(b.exitDate).localeCompare(String(a.exitDate)); }});
+        var wins = 0, losses = 0, sumWin = 0, sumLoss = 0;
+        for (var i = 0; i < trades.length; i++) {{ var r = trades[i].rawRetPct; if (r > 0) {{ wins++; sumWin += r; }} else {{ losses++; sumLoss += Math.abs(r); }} }}
+        var total = trades.length, avgWin = wins > 0 ? sumWin / wins : 0, avgLoss = losses > 0 ? sumLoss / losses : 0;
+        return {{ totalReturnPct: (equity - 1) * 100, winRate: total > 0 ? (wins / total) * 100 : 0, profitFactor: avgLoss > 0 ? (avgWin / avgLoss) : (wins > 0 ? 9.99 : 0), mdd: mdd, wins: wins, losses: losses, startDate: dates[0] || "", endDate: dates[dates.length - 1] || "", trades: trades }};
+      }}
+
+      function calcBuyHoldBenchmark(barsByTicker) {{
+        var rets = [];
+        for (var tk in barsByTicker) {{
+          var bs = barsByTicker[tk], sIdx = getSimStartIdx(bs);
+          if (bs[sIdx] && bs[bs.length - 1] && bs[sIdx].close > 0) rets.push(bs[bs.length - 1].close / bs[sIdx].close - 1);
+        }}
+        return rets.length ? (rets.reduce(function (a, b) {{ return a + b; }}, 0) / rets.length) * 100 : null;
+      }}
+
+      function executeBacktest() {{
+        var bt = state.backtest, specs = getMasterBtSpecs(), stratList = getBtStrategyList();
+        bt.error = ""; bt.result = null;
+        var allStocks = state.stocksByMarket.KR.concat(state.stocksByMarket.US);
+        var targets = [], titleLabel = "";
+        if (bt.mode === "SINGLE") {{
+          var tk = String(bt.ticker || "").trim().toUpperCase();
+          var hit = allStocks.find(function (x) {{ return x.ticker.toUpperCase() === tk || x.name.toUpperCase() === tk; }});
+          if (!hit) {{ bt.error = "스캔 완료 목록에 없는 종목입니다."; renderBacktestModal(); return; }}
+          targets = [hit];
+          titleLabel = hit.name + " (" + hit.market + ") — 단일 종목 5대 대가 비교";
+        }} else {{
+          var matched = getBacktestStrategyStocks(bt.market, bt.strategyKey);
+          var stratObj = stratList.find(function (x) {{ return x.key === bt.strategyKey; }});
+          if (matched.length === 0) {{ bt.error = "조건을 충족하는 종목이 0개입니다."; renderBacktestModal(); return; }}
+          targets = matched.slice(0, bt.sampleLimit || 20);
+          titleLabel = (stratObj ? stratObj.label : bt.strategyKey) + " — 5대 투자 대가별 수익률 비교";
+        }}
+        var loaded = [], maxDate = "";
+        for (var i = 0; i < targets.length; i++) {{
+          var st = targets[i];
+          if (st.bars && st.bars.length >= 25) {{
+            loaded.push({{ stock: st, bars: st.bars }});
+            var lastD = st.bars[st.bars.length - 1].date;
+            if (!maxDate || lastD > maxDate) maxDate = lastD;
+          }}
+        }}
+        if (loaded.length === 0) {{ bt.error = "해당 종목의 일봉 데이터가 부족합니다."; renderBacktestModal(); return; }}
+        var bMap = {{}};
+        for (var li = 0; li < loaded.length; li++) bMap[loaded[li].stock.ticker] = loaded[li].bars;
+        var masters = {{}}, bestId = "oneil", bestRet = -999999;
+        for (var k = 0; k < specs.length; k++) {{
+          var id = specs[k].id, plans = [];
+          for (var si = 0; si < loaded.length; si++) plans = plans.concat(simulateMasterOnBars(id, loaded[si].stock, loaded[si].bars));
+          var summary = runMasterPortfolio(plans, bMap);
+          masters[id] = summary;
+          if (summary.totalReturnPct > bestRet) {{ bestRet = summary.totalReturnPct; bestId = id; }}
+        }}
+        var anyM = masters[specs[0].id];
+        bt.result = {{ market: bt.market, title: titleLabel, period: (anyM.startDate || "").replace(/-/g, ".") + " ~ " + (anyM.endDate || maxDate).replace(/-/g, "."), measuredCount: loaded.length, benchmarkPct: calcBuyHoldBenchmark(bMap), bestId: bestId, masters: masters }};
+        renderBacktestModal();
+      }}
+
+      function renderBacktestModal() {{
+        var root = document.getElementById("backtest-modal-root");
+        if (!root) return;
+        var bt = state.backtest;
+        if (!bt.open) {{ root.classList.add("hidden"); root.style.display = "none"; root.innerHTML = ""; return; }}
+        root.classList.remove("hidden"); root.style.display = "flex";
+        var specs = getMasterBtSpecs(), stratList = getBtStrategyList();
+        if (!specs.some(function (x) {{ return x.id === bt.selectedMaster; }})) bt.selectedMaster = state.slot5Master;
+
+        var html = ["<div class=\\"w-full max-w-6xl fv-card rounded-2xl shadow-2xl overflow-hidden my-auto\\">"];
+        html.push("  <div class=\\"px-5 py-4 border-b border-[var(--border-main)] flex flex-wrap items-center justify-between gap-3 fv-sub\\"><div><h2 class=\\"text-base sm:text-lg font-extrabold fv-text-main\\">🏆 FitValue 5대 투자 대가별 수익률 비교 백테스터</h2><p class=\\"text-[11px] fv-text-muted mt-0.5\\">오닐 · 린치 · 미너비니 · 리버모어 · " + (state.slot5Master === "greenblatt" ? "조엘 그린블라트" : "켄 피셔") + " 전략을 실제 일봉으로 검증합니다.</p></div><div class=\\"flex items-center gap-2\\"><div class=\\"inline-flex p-1 rounded-xl fv-card text-xs\\"><button type=\\"button\\" data-action=\\"set-bt-mode\\" data-mode=\\"PORTFOLIO\\" class=\\"px-3 py-1 rounded-lg font-bold " + (bt.mode === "PORTFOLIO" ? "bg-amber-500 text-white" : "fv-text-muted") + "\\">전략 종목군 비교</button><button type=\\"button\\" data-action=\\"set-bt-mode\\" data-mode=\\"SINGLE\\" class=\\"px-3 py-1 rounded-lg font-bold " + (bt.mode === "SINGLE" ? "bg-amber-500 text-white" : "fv-text-muted") + "\\">개별 종목 비교</button></div><button type=\\"button\\" data-action=\\"close-backtest\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold fv-card fv-text-sub\\">✕ 닫기</button></div></div>");
+        html.push("  <div class=\\"p-5 space-y-4 max-h-[80vh] overflow-y-auto\\"><div class=\\"fv-sub rounded-xl p-4 space-y-3\\"><div class=\\"flex flex-wrap items-center justify-between gap-2\\"><div class=\\"inline-flex p-1 rounded-xl fv-card text-xs\\"><button type=\\"button\\" data-action=\\"set-bt-market\\" data-market=\\"KR\\" class=\\"px-3 py-1.5 rounded-lg font-bold " + (bt.market === "KR" ? "bg-blue-600 text-white" : "fv-text-muted") + "\\">KR 국내</button><button type=\\"button\\" data-action=\\"set-bt-market\\" data-market=\\"US\\" class=\\"px-3 py-1.5 rounded-lg font-bold " + (bt.market === "US" ? "bg-emerald-600 text-white" : "fv-text-muted") + "\\">US 미국</button></div>" + (bt.mode === "PORTFOLIO" ? "<button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg text-xs font-extrabold bg-amber-500 text-white\\">▶ 실측 실행</button>" : "<div class=\\"flex items-center gap-2 text-xs\\"><input type=\\"text\\" data-action=\\"bt-ticker-input\\" value=\\"" + esc(bt.ticker) + "\\" placeholder=\\"티커 입력 (예: 005930, NVDA)\\" class=\\"px-3 py-1.5 rounded-lg fv-input w-52 outline-none\\" /><button type=\\"button\\" data-action=\\"run-backtest\\" class=\\"px-4 py-1.5 rounded-lg font-extrabold bg-amber-500 text-white\\">▶ 실측 실행</button></div>") + "</div>");
+        if (bt.mode === "PORTFOLIO") {{
+          html.push("<div class=\\"flex flex-wrap items-center gap-1.5\\">");
+          for (var si = 0; si < stratList.length; si++) {{
+            var stItem = stratList[si], cnt = getBacktestStrategyStocks(bt.market, stItem.key).length, isSel = bt.strategyKey === stItem.key;
+            html.push("<button type=\\"button\\" data-action=\\"set-bt-strategy\\" data-strategy=\\"" + stItem.key + "\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold " + (isSel ? "bg-emerald-600 text-white" : "fv-card fv-text-sub") + "\\">" + esc(stItem.label) + " (" + cnt + ")</button>");
+          }}
+          html.push("</div>");
+        }}
+        html.push("</div>");
+        if (bt.error) html.push("<div class=\\"p-5 bg-rose-500/10 border border-rose-500/40 rounded-xl text-xs fv-down\\">⚠ " + esc(bt.error) + "</div>");
+        else if (bt.result) {{
+          var res = bt.result;
+          html.push("<div class=\\"flex flex-wrap items-center justify-between gap-2\\"><div class=\\"text-sm font-extrabold fv-text-main\\">🏆 " + esc(res.title) + "</div><div class=\\"flex items-center gap-2 text-xs\\"><span class=\\"px-2.5 py-1 rounded-lg fv-sub fv-blue font-semibold\\">📅 " + esc(res.period) + "</span>" + (isNum(res.benchmarkPct) ? "<span class=\\"px-2.5 py-1 rounded-lg fv-sub fv-text-sub font-semibold\\">비교: 단순 보유 " + fmtPct(res.benchmarkPct, true) + "</span>" : "") + "</div></div>");
+          html.push("<div class=\\"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5\\">");
+          for (var mi = 0; mi < specs.length; mi++) {{
+            var spec = specs[mi], mStat = res.masters[spec.id], isPicked = bt.selectedMaster === spec.id, isBest = res.bestId === spec.id;
+            html.push("<button type=\\"button\\" data-action=\\"select-bt-master\\" data-master=\\"" + spec.id + "\\" class=\\"text-left rounded-2xl p-3.5 transition-all flex flex-col justify-between " + (isPicked ? ("fv-card " + spec.ring) : "fv-sub hover:opacity-90") + "\\"><div class=\\"space-y-2\\"><div class=\\"flex items-start justify-between gap-1\\"><div class=\\"flex items-center gap-2\\">" + getMasterAvatarSvg(spec.id, "w-9 h-9") + "<div><div class=\\"text-sm font-extrabold fv-text-main\\">" + spec.name + "</div><div class=\\"text-[10px] font-bold " + spec.badgeCls + "\\">" + spec.tag + "</div></div></div>" + (isBest ? "<span class=\\"px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-amber-500/20 fv-gold\\">👑1위</span>" : "") + "</div><div class=\\"text-[10px] fv-text-sub leading-relaxed\\"><div>" + spec.buyRule + "</div><div class=\\"fv-text-muted mt-1\\">" + spec.sellRule + "</div></div></div><div class=\\"mt-3 space-y-2\\"><div class=\\"flex items-baseline justify-between tabular-nums\\"><span class=\\"text-[10px] fv-text-muted\\">누적 복리</span><span class=\\"text-xl font-extrabold " + (mStat.totalReturnPct >= 0 ? "fv-up" : "fv-down") + "\\">" + fmtPct(mStat.totalReturnPct, true) + "</span></div><div class=\\"grid grid-cols-3 gap-1 text-center tabular-nums\\"><div class=\\"fv-card rounded-lg p-1.5\\"><div class=\\"text-[9px] fv-text-muted\\">승률</div><div class=\\"text-[11px] font-extrabold fv-text-main\\">" + mStat.winRate.toFixed(1) + "%</div></div><div class=\\"fv-card rounded-lg p-1.5\\"><div class=\\"text-[9px] fv-text-muted\\">손익비</div><div class=\\"text-[11px] font-extrabold fv-blue\\">" + mStat.profitFactor.toFixed(2) + "</div></div><div class=\\"fv-card rounded-lg p-1.5\\"><div class=\\"text-[9px] fv-text-muted\\">MDD</div><div class=\\"text-[11px] font-extrabold fv-down\\">" + mStat.mdd.toFixed(1) + "%</div></div></div></div></button>");
+          }}
+          html.push("</div>");
+          var selSpec = specs.find(function (x) {{ return x.id === bt.selectedMaster; }}) || specs[0], selStat = res.masters[selSpec.id];
+          html.push("<div class=\\"fv-card rounded-xl overflow-hidden\\"><div class=\\"px-4 py-2.5 border-b border-[var(--border-main)] flex items-center justify-between text-xs\\"><span class=\\"font-bold fv-text-main\\">" + selSpec.name + " 상세 매매 내역 (총 " + selStat.trades.length + "건)</span></div><div class=\\"overflow-x-auto max-h-52\\"><table class=\\"w-full text-left text-xs border-collapse\\"><thead class=\\"fv-sub fv-text-muted sticky top-0\\"><tr><th class=\\"px-3 py-2\\">종목</th><th class=\\"px-3 py-2\\">진입일</th><th class=\\"px-3 py-2\\">청산일</th><th class=\\"px-3 py-2 text-right\\">수익률</th><th class=\\"px-3 py-2\\">청산 사유</th></tr></thead><tbody class=\\"divide-y divide-[var(--border-main)]\\">");
+          for (var ti = 0; ti < Math.min(selStat.trades.length, 40); ti++) {{
+            var tr = selStat.trades[ti];
+            html.push("<tr><td class=\\"px-3 py-2 font-bold fv-text-main\\">" + esc(tr.name) + "</td><td class=\\"px-3 py-2 fv-text-sub\\">" + esc(tr.entryDate) + "</td><td class=\\"px-3 py-2 fv-text-sub\\">" + esc(tr.exitDate) + "</td><td class=\\"px-3 py-2 text-right font-bold " + (tr.rawRetPct >= 0 ? "fv-up" : "fv-down") + "\\">" + fmtPct(tr.rawRetPct, true) + "</td><td class=\\"px-3 py-2 fv-text-sub\\">" + esc(tr.reason) + "</td></tr>");
+          }}
+          html.push("</tbody></table></div></div>");
+        }}
+        html.push("</div></div>");
+        root.innerHTML = html.join("\\n");
       }}
 
       function renderMain() {{
@@ -1785,6 +2027,7 @@ full_html = f"""<!DOCTYPE html>
         html.push("      <th class=\\"fv-sticky-th px-3 py-3 font-extrabold text-center fv-purple cursor-pointer\\" data-action=\\"sort\\" data-key=\\"" + (s5Key === "greenblatt" ? "roic" : "psr") + "\\">" + col5Header + "</th>");
         html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"debtRatio\\">부채비율</th>");
         html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pivotGapPct\\">피벗/거래량</th>");
+        html.push("      <th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center\\">도구</th>");
         html.push("    </tr></thead>");
         html.push("    <tbody class=\\"divide-y divide-[var(--border-main)]\\">");
         for (var ri = 0; ri < slice.length; ri++) {{
@@ -1792,7 +2035,7 @@ full_html = f"""<!DOCTYPE html>
           var col5ValHtml = s5Key === "greenblatt"
             ? ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (st.greenblatt === "PASS" ? "fv-purple" : "fv-text-muted") + "\\">" + fmtPct(s.earningsYield, false) + " / " + fmtPct(s.roic, false) + "</td>")
             : ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (s.psr > 0 && s.psr <= 1.5 ? "fv-purple" : "fv-text-muted") + "\\">" + (s.psr > 0 ? s.psr.toFixed(2) : "N/A") + "</td>");
-          html.push("<tr class=\\"fv-row transition-colors cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\"><td class=\\"px-4 py-3\\"><div class=\\"font-bold fv-text-main\\">" + esc(s.name) + "</div><div class=\\"text-[11px] fv-text-muted\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices.join("/"))) : "") + "</div></td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold fv-text-main\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] font-semibold " + chgCls + "\\">" + fmtPct(s.changePct, true) + "</div></td><td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st[s5Key], dot5Label) + "<span class=\\"ml-1 font-extrabold tabular-nums " + (pCnt >= 3 ? "fv-up" : "fv-text-sub") + "\\">" + pCnt + "/5</span></div></td><td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (isNum(s.rsRating) && s.rsRating >= 80 ? "fv-up" : "fv-text-sub") + "\\">" + Math.round(s.rsRating) + "</td><td class=\\"px-3 py-3 text-right tabular-nums font-bold fv-text-main\\">" + (s.per > 0 ? s.per.toFixed(1) : "N/A") + "</td><td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + (isNum(s.pegy) && s.pegy < 50 ? s.pegy.toFixed(2) : "N/A") + "</td>" + col5ValHtml + "<td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + fmtPct(s.debtRatio, false) + "</td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"fv-text-main\\">" + fmtPct(s.pivotGapPct, true) + "</div><div class=\\"text-[10px] font-bold " + (s.volRatio >= 1.5 ? "fv-down" : "fv-text-muted") + "\\">" + s.volRatio.toFixed(1) + "x</div></td></tr>");
+          html.push("<tr class=\\"fv-row transition-colors cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\"><td class=\\"px-4 py-3\\"><div class=\\"font-bold fv-text-main\\">" + esc(s.name) + "</div><div class=\\"text-[11px] fv-text-muted\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices.join("/"))) : "") + "</div></td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold fv-text-main\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] font-semibold " + chgCls + "\\">" + fmtPct(s.changePct, true) + "</div></td><td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st[s5Key], dot5Label) + "<span class=\\"ml-1 font-extrabold tabular-nums " + (pCnt >= 3 ? "fv-up" : "fv-text-sub") + "\\">" + pCnt + "/5</span></div></td><td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (isNum(s.rsRating) && s.rsRating >= 80 ? "fv-up" : "fv-text-sub") + "\\">" + Math.round(s.rsRating) + "</td><td class=\\"px-3 py-3 text-right tabular-nums font-bold fv-text-main\\">" + (s.per > 0 ? s.per.toFixed(1) : "N/A") + "</td><td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + (isNum(s.pegy) && s.pegy < 50 ? s.pegy.toFixed(2) : "N/A") + "</td>" + col5ValHtml + "<td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + fmtPct(s.debtRatio, false) + "</td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"fv-text-main\\">" + fmtPct(s.pivotGapPct, true) + "</div><div class=\\"text-[10px] font-bold " + (s.volRatio >= 1.5 ? "fv-down" : "fv-text-muted") + "\\">" + s.volRatio.toFixed(1) + "x</div></td><td class=\\"px-3 py-3 text-center\\"><button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(s.ticker) + "\\" data-name=\\"" + esc(s.name) + "\\" data-market=\\"" + esc(s.market) + "\\" class=\\"px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 fv-gold text-[11px] font-bold\\">백테스트</button></td></tr>");
         }}
         html.push("    </tbody></table>");
         if (filtered.length > state.visibleLimit) {{
@@ -1840,6 +2083,7 @@ full_html = f"""<!DOCTYPE html>
       document.addEventListener("click", function (e) {{
         var sw = document.getElementById("search-wrapper"), dd = document.getElementById("search-dropdown");
         if (sw && dd && !sw.contains(e.target)) dd.classList.add("hidden");
+        if (e.target && e.target.id === "backtest-modal-root") {{ state.backtest.open = false; renderBacktestModal(); return; }}
         var el = e.target.closest("[data-action]");
         if (!el) return;
         var act = el.getAttribute("data-action");
@@ -1882,7 +2126,7 @@ full_html = f"""<!DOCTYPE html>
           renderMain();
           return;
         }}
-        if (act === "toggle-theme") {{ applyTheme(state.theme === "onyx" ? "ivory" : "onyx"); renderMain(); if (state.ai.open) renderAiDrawer(); return; }}
+        if (act === "toggle-theme") {{ applyTheme(state.theme === "onyx" ? "ivory" : "onyx"); renderMain(); if (state.ai.open) renderAiDrawer(); if (state.backtest.open) renderBacktestModal(); return; }}
         if (act === "toggle-ai-drawer") {{ state.ai.open = !state.ai.open; renderAiDrawer(); return; }}
         if (act === "close-ai-drawer") {{ state.ai.open = false; renderAiDrawer(); return; }}
         if (act === "toggle-ai-research") {{ state.ai.forceResearch = !state.ai.forceResearch; renderAiDrawer(); return; }}
@@ -1891,6 +2135,14 @@ full_html = f"""<!DOCTYPE html>
         if (act === "ai-send-btn") {{ var cInp = document.getElementById("ai-chat-input"); if (cInp) askGeminiAI(cInp.value); return; }}
         if (act === "ask-ai-about-stock") {{ state.ai.open = true; renderAiDrawer(); if (state.selectedStock) askGeminiAI(state.selectedStock.name + "(" + state.selectedStock.ticker + ") 지금 들어가도 될까? 과열도·손절가·타점 분석해줘."); return; }}
         if (act === "pick-dir-item") {{ openStockByTickerOrQuery(el.getAttribute("data-ticker"), el.getAttribute("data-market"), el.getAttribute("data-name")); return; }}
+        if (act === "open-portfolio-backtest") {{ state.backtest.open = true; state.backtest.mode = "PORTFOLIO"; state.backtest.market = state.market; if (state.shortTrendMode) state.backtest.strategyKey = "SHORT_TREND"; renderBacktestModal(); executeBacktest(); return; }}
+        if (act === "open-stock-backtest") {{ e.stopPropagation(); state.backtest.open = true; state.backtest.mode = "SINGLE"; state.backtest.ticker = el.getAttribute("data-ticker"); state.backtest.name = el.getAttribute("data-name"); state.backtest.market = el.getAttribute("data-market"); renderBacktestModal(); executeBacktest(); return; }}
+        if (act === "close-backtest") {{ state.backtest.open = false; renderBacktestModal(); return; }}
+        if (act === "run-backtest") {{ executeBacktest(); return; }}
+        if (act === "set-bt-mode") {{ state.backtest.mode = el.getAttribute("data-mode"); state.backtest.result = null; renderBacktestModal(); return; }}
+        if (act === "select-bt-master") {{ state.backtest.selectedMaster = el.getAttribute("data-master"); renderBacktestModal(); return; }}
+        if (act === "set-bt-market") {{ state.backtest.market = el.getAttribute("data-market"); state.backtest.result = null; renderBacktestModal(); if (state.backtest.mode === "PORTFOLIO") executeBacktest(); return; }}
+        if (act === "set-bt-strategy") {{ state.backtest.strategyKey = el.getAttribute("data-strategy"); renderBacktestModal(); executeBacktest(); return; }}
         if (act === "set-market") {{ state.market = el.getAttribute("data-market"); state.selectedIndex = "ALL"; state.selectedStock = null; renderMain(); return; }}
         if (act === "set-index") {{ state.selectedIndex = el.getAttribute("data-index"); renderMain(); return; }}
         if (act === "set-filter-mode") {{ state.filterMode = el.getAttribute("data-mode"); state.shortTrendMode = false; renderMain(); return; }}
@@ -1917,6 +2169,7 @@ full_html = f"""<!DOCTYPE html>
       }});
 
       document.addEventListener("input", function (e) {{
+        if (e.target && e.target.getAttribute("data-action") === "bt-ticker-input") state.backtest.ticker = String(e.target.value || "").trim().toUpperCase();
         if (e.target && e.target.id === "ai-chat-input") state.ai.input = e.target.value;
       }});
       document.addEventListener("keydown", function (e) {{ if (e.target && e.target.id === "ai-chat-input" && e.key === "Enter") {{ e.preventDefault(); askGeminiAI(e.target.value); }} }});

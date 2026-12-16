@@ -984,6 +984,7 @@ full_html = f"""<!DOCTYPE html>
   </style>
   <script>
     window.__MS_DATA__ = {payload_json};
+    const _origFetch = window.fetch.bind(window);
   </script>
 </head>
 <body class="antialiased">

@@ -158,14 +158,9 @@ def fetch_naver_mobile_market_page(args):
         r = requests.get(f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100", headers=NAVER_HEADERS, timeout=5)
         if r.status_code != 200: return out
         for s in (r.json().get("stocks") or []):
-            code = str(s.get("itemCode") or s.get("stockCode") or "").strip()
-            name = str(s.get("stockName") or "").strip()
+            code, name = str(s.get("itemCode") or s.get("stockCode") or "").strip(), str(s.get("stockName") or "").strip()
             if not is_valid_kr_common_stock(code, name): continue
-            out.append({
-                "ticker": code, "name": name, "market": "KR", "indices": [mkt],
-                "price": num(s.get("closePrice")), "chg": num(s.get("fluctuationsRatio")),
-                "mcap_eok": num(s.get("marketValue")), "searchKeys": f"{code} {name}".upper()
-            })
+            out.append({"ticker": code, "name": name, "market": "KR", "indices": [mkt], "price": num(s.get("closePrice")), "chg": num(s.get("fluctuationsRatio")), "mcap_eok": num(s.get("marketValue")), "searchKeys": f"{code} {name}".upper()})
     except Exception:
         pass
     return out
@@ -186,9 +181,7 @@ def get_all_market_directories():
                 tables = pd.read_html(io.BytesIO(r_kind.content), encoding="euc-kr")
                 if tables:
                     for _, row in tables[0].iterrows():
-                        code = str(row.get("종목코드", "")).strip().zfill(6)
-                        name = str(row.get("회사명", "")).strip()
-                        mkt_raw = str(row.get("시장구분", "")).strip()
+                        code, name, mkt_raw = str(row.get("종목코드", "")).strip().zfill(6), str(row.get("회사명", "")).strip(), str(row.get("시장구분", "")).strip()
                         if is_valid_kr_common_stock(code, name) and code not in kr_map:
                             kr_map[code] = {"ticker": code, "name": name, "market": "KR", "indices": ["KOSDAQ" if "코스닥" in mkt_raw else "KOSPI"], "searchKeys": f"{code} {name}".upper()}
         except Exception:
@@ -206,11 +199,8 @@ def get_all_market_directories():
 
     try:
         r_sp = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", headers=UA, timeout=5)
-        df_sp = pd.read_html(io.StringIO(r_sp.text))[0]
-        for _, row in df_sp.iterrows():
-            sym = str(row["Symbol"]).strip().replace(".", "-")
-            eng = str(row["Security"]).strip()
-            sec = str(row.get("GICS Sector", "Equities")).strip()
+        for _, row in pd.read_html(io.StringIO(r_sp.text))[0].iterrows():
+            sym, eng, sec = str(row["Symbol"]).strip().replace(".", "-"), str(row["Security"]).strip(), str(row.get("GICS Sector", "Equities")).strip()
             ko = US_KO_NAMES.get(sym, "")
             disp = f"{ko} ({eng})" if ko else eng
             if sym not in us_map:
@@ -222,7 +212,7 @@ def get_all_market_directories():
 
     return list(kr_map.values()), list(us_map.values())
 
-# 4. 전종목 고속 스캐너 + 영구 캐시 + 일봉 210일 압축
+# 4. 전종목 스캐너 (OOM 방지: max_workers=4, 배치 20, 일봉 210일 압축)
 SCAN_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".full_scan_cache.json")
 
 def naver_json(code, path):
@@ -265,9 +255,9 @@ def fetch_naver_bars_fast(code, count=260):
 def fetch_kr_news_and_disclosures(code):
     items = []
     try:
-        r_news = requests.get(f"https://m.stock.naver.com/api/news/stock/{code}?pageSize=5&page=1", headers=NAVER_HEADERS, timeout=3)
-        if r_news.status_code == 200:
-            j = r_news.json()
+        r = requests.get(f"https://m.stock.naver.com/api/news/stock/{code}?pageSize=5&page=1", headers=NAVER_HEADERS, timeout=3)
+        if r.status_code == 200:
+            j = r.json()
             for cl in (j if isinstance(j, list) else j.get("clusters", [])):
                 for a in (cl.get("items", [cl]) if isinstance(cl, dict) else []):
                     tit = re.sub(r"<[^>]+>", "", str(a.get("title", ""))).strip()
@@ -292,9 +282,7 @@ def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
     code, name, indices = meta_item["ticker"], meta_item["name"], meta_item["indices"]
     rows = fetch_naver_bars_fast(code, count=260)
     if not rows: return None
-    closes = np.array([r[4] for r in rows], dtype=float)
-    highs = np.array([r[2] for r in rows], dtype=float)
-    vols = np.array([r[5] for r in rows], dtype=float)
+    closes, highs, vols = np.array([r[4] for r in rows], dtype=float), np.array([r[2] for r in rows], dtype=float), np.array([r[5] for r in rows], dtype=float)
     price = float(meta_item.get("price") or closes[-1])
     prev = float(closes[-2]) if len(closes) >= 2 else price
     chg_pct = float(meta_item["chg"]) if meta_item.get("chg") is not None else ((price - prev) / prev * 100 if prev > 0 else 0.0)
@@ -304,9 +292,7 @@ def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
     ma150 = float(np.mean(closes[-150:])) if len(closes) >= 150 else ma50
     ma200 = float(np.mean(closes[-200:])) if len(closes) >= 200 else ma150
     ma200_prev = float(np.mean(closes[-221:-21])) if len(closes) >= 221 else ma200
-    ma200_slope = ma200 - ma200_prev
-    ma200_gap = (price - ma200) / ma200 * 100 if ma200 > 0 else 0.0
-    ma50_gap = (price - ma50) / ma50 * 100 if ma50 > 0 else 0.0
+    ma200_slope, ma200_gap, ma50_gap = ma200 - ma200_prev, (price - ma200) / ma200 * 100 if ma200 > 0 else 0.0, (price - ma50) / ma50 * 100 if ma50 > 0 else 0.0
     high52, low52 = float(np.max(closes[-252:])), float(np.min(closes[-252:]))
     ret_6d = (price / float(closes[-7]) - 1) * 100 if len(closes) >= 7 else chg_pct
     ret_20d = (price / float(closes[-21]) - 1) * 100 if len(closes) >= 21 else ret_6d
@@ -347,10 +333,8 @@ def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
     def ge(v, x): return v is not None and v >= x
     def le(v, x): return v is not None and v <= x
     cash_ok = ocf is not None and ocf > 0
-    o_pass = ge(eps_q, 25) and (ge(rev_g, 15) or ge(eps_y, 20)) and ge(roe, 17) and (rs_rating >= 80) and cash_ok
-    st_oneil = "PASS" if o_pass else ("WARN" if (ge(eps_q, 15) and ge(roe, 14) and rs_rating >= 70) else "FAIL")
-    l_pass = ge(per, 0) and le(pegy, 1.0) and le(debt, 80) and cash_ok
-    st_lynch = "PASS" if l_pass else ("WARN" if (ge(per, 0) and le(pegy, 1.3) and le(debt, 90)) else "FAIL")
+    st_oneil = "PASS" if (ge(eps_q, 25) and (ge(rev_g, 15) or ge(eps_y, 20)) and ge(roe, 17) and rs_rating >= 80 and cash_ok) else ("WARN" if (ge(eps_q, 15) and ge(roe, 14) and rs_rating >= 70) else "FAIL")
+    st_lynch = "PASS" if (ge(per, 0) and le(pegy, 1.0) and le(debt, 80) and cash_ok) else ("WARN" if (ge(per, 0) and le(pegy, 1.3) and le(debt, 90)) else "FAIL")
     trend_score = int(sum([price > ma150, price > ma200, ma150 > ma200, ma200_slope > 0, ma50 > ma150, price > ma50, price >= low52 * 1.25, price >= high52 * 0.75]))
     st_miner = "PASS" if (trend_score >= 7 and ma50 > ma150 > ma200 and ma200_slope > 0) else ("WARN" if (trend_score >= 5 and price > ma50) else "FAIL")
     st_liver = "PASS" if (-2.0 <= pivot_gap <= 10.0 and vol_ratio >= 1.5 and price > ma50) else ("WARN" if (-5.0 <= pivot_gap <= 12.0 and vol_ratio >= 1.15) else "FAIL")
@@ -532,7 +516,7 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
             persist_scan_cache(store)
     threading.Thread(target=worker, daemon=True).start()
 
-# 5. 메인 실행부 (안전 부팅 + 에러 방어)
+# 5. 메인 실행부
 try:
     kr_dir, us_dir = get_all_market_directories()
     store = global_scanner_store()
@@ -600,7 +584,7 @@ try:
         "UPDATED_AT": store["updatedAt"], "OPEN": open_id, "LOOKUP_WARN": lookup_warn, "GEMINI_KEY": gemini_api_key
     }, ensure_ascii=False).replace("</", "<\\/")
 
-    # 6. 프론트엔드 (기존 UI 100% 유지)
+    # 6. 프론트엔드 (풀버전 UI/UX 100% 복원)
     full_html = f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -707,7 +691,7 @@ try:
 
       function buildMetricCardsHtml(s) {{
         var c = [], pbrTxt = isNum(s.pbr) ? s.pbr.toFixed(2) : "N/A", pv = s.per > 0;
-        c.push(renderMetricCardWithTooltip({{ title: "PER / PBR", displayVal: (pv ? s.per.toFixed(1) : "N/A") + " / " + pbrTxt, tipHeader: "PER / PBR", tipCompare: pv ? "기준 ≤20배" : "적자/없음", fitType: (pv && s.per <= 20) ? "GOOD" : "WARN", tipVerdict: (pv && s.per <= 20) ? "● 저평가 적합" : "▲ 확인 필요" }}));
+        c.push(renderMetricCardWithTooltip({{ title: "PER / PBR", displayVal: (pv ? s.per.toFixed(1) : "N/A") + " / " + pbrTxt, tipHeader: "PER / PBR", tipCompare: pv ? "가치주 기준 ≤20배" : "적자/없음", fitType: (pv && s.per <= 20) ? "GOOD" : "WARN", tipVerdict: (pv && s.per <= 20) ? "● 저평가 적합" : "▲ 확인 필요" }}));
         if (state.slot5Master === "greenblatt") c.push(renderMetricCardWithTooltip({{ title: "EY / ROIC", titleCls: "fv-purple font-bold", valCls: "fv-purple", displayVal: fmtPct(s.earningsYield, false) + " / " + fmtPct(s.roic, false), tipHeader: "마법공식", tipCompare: "EY≥8%, ROIC≥15%", fitType: (s.earningsYield >= 8 && s.roic >= 15) ? "GOOD" : "BAD", tipVerdict: (s.earningsYield >= 8 && s.roic >= 15) ? "● 적합" : "✕ 미달" }}));
         else c.push(renderMetricCardWithTooltip({{ title: "PSR (피셔)", titleCls: "fv-purple font-bold", valCls: "fv-purple", displayVal: s.psr > 0 ? (s.psr.toFixed(2) + "배") : "N/A", tipHeader: "PSR (피셔)", tipCompare: "기준 ≤1.5배", fitType: (s.psr > 0 && s.psr <= 1.5) ? "GOOD" : "BAD", tipVerdict: (s.psr > 0 && s.psr <= 1.5) ? "● 적합" : "✕ 미달" }}));
         var pyv = isNum(s.pegy) && s.pegy > 0 && s.pegy < 50;
@@ -779,33 +763,80 @@ try:
       }}
 
       function getMasterAvatarSvg(id, sizeCls) {{
-        var cls = sizeCls || "w-10 h-10";
-        var map = {{
-          oneil: "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-emerald-500/70\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#064E3B\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F1C27D\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/></svg>",
-          lynch: "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-amber-500/70\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#451A03\\"/><circle cx=\\"32\\" cy=\\"27\\" r=\\"12\\" fill=\\"#F5CBA7\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#334155\\"/></svg>",
-          minervini: "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-blue-500/70\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#172554\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#E0AC69\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#0F172A\\"/></svg>",
-          livermore: "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-rose-500/70\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#4C0519\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F3D2B3\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/></svg>",
-          greenblatt: "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-teal-500/70\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#115E59\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F5CBA7\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/></svg>",
-          fisher: "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-purple-500/70\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#2E1065\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F3D2B3\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E1B4B\\"/></svg>"
-        }};
-        return map[id] || map.fisher;
+        var cls = sizeCls || "w-11 h-11";
+        if (id === "oneil") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-emerald-500/70 bg-emerald-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#064E3B\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#10B981\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F1C27D\\"/><path d=\\"M20 24c1-9 7-13 12-13 7 0 11 5 12 12-4-3-8-4-12-4s-8 1-12 5z\\" fill=\\"#CBD5E1\\"/><rect x=\\"23\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><rect x=\\"34\\" y=\\"24\\" width=\\"7\\" height=\\"5\\" rx=\\"2\\" fill=\\"none\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/><line x1=\\"30\\" y1=\\"26\\" x2=\\"34\\" y2=\\"26\\" stroke=\\"#334155\\" stroke-width=\\"1.6\\"/></svg>";
+        if (id === "lynch") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-amber-500/70 bg-amber-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#451A03\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#334155\\"/><path d=\\"M26 42l6 7 6-7\\" fill=\\"#FEF3C7\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#F59E0B\\"/><circle cx=\\"32\\" cy=\\"27\\" r=\\"12\\" fill=\\"#F5CBA7\\"/><path d=\\"M19 25c0-10 6-14 13-14s13 4 13 14c-3-5-8-6-13-6s-10 1-13 6z\\" fill=\\"#F8FAFC\\"/></svg>";
+        if (id === "minervini") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-blue-500/70 bg-blue-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#172554\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#0F172A\\"/><path d=\\"M27 42l5 8 5-8\\" fill=\\"#E2E8F0\\"/><path d=\\"M31 45h2l1 11h-4z\\" fill=\\"#3B82F6\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#E0AC69\\"/><path d=\\"M20 24c1-8 6-12 12-12 7 0 11 4 12 12-4-4-8-5-12-5s-8 1-12 5z\\" fill=\\"#1E293B\\"/></svg>";
+        if (id === "livermore") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-rose-500/70 bg-rose-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#4C0519\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M29 44l3 3 3-3v5l-3-2-3 2z\\" fill=\\"#F43F5E\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F3D2B3\\"/><path d=\\"M20 23c1-8 6-12 12-12 6 0 11 4 12 12-3-4-7-6-12-6s-9 2-12 6z\\" fill=\\"#94A3B8\\"/></svg>";
+        if (id === "greenblatt") return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-teal-500/70 bg-teal-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#115E59\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E293B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#14B8A6\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F5CBA7\\"/><path d=\\"M21 23c1-7 6-11 11-11 6 0 10 4 11 11-3-3-7-4-11-4s-8 1-11 4z\\" fill=\\"#475569\\"/><circle cx=\\"27\\" cy=\\"26\\" r=\\"3.2\\" fill=\\"none\\" stroke=\\"#1E293B\\" stroke-width=\\"1.5\\"/><circle cx=\\"37\\" cy=\\"26\\" r=\\"3.2\\" fill=\\"none\\" stroke=\\"#1E293B\\" stroke-width=\\"1.5\\"/></svg>";
+        return "<svg viewBox=\\"0 0 64 64\\" class=\\"" + cls + " rounded-full shrink-0 border-2 border-purple-500/70 bg-purple-950/60\\"><circle cx=\\"32\\" cy=\\"32\\" r=\\"31\\" fill=\\"#2E1065\\"/><path d=\\"M14 58c2-11 10-16 18-16s16 5 18 16\\" fill=\\"#1E1B4B\\"/><path d=\\"M26 42l6 8 6-8\\" fill=\\"#F8FAFC\\"/><path d=\\"M31 44h2l1 12h-4z\\" fill=\\"#A855F7\\"/><circle cx=\\"32\\" cy=\\"26\\" r=\\"12\\" fill=\\"#F3D2B3\\"/><path d=\\"M20 22c2-7 7-11 12-11 6 0 10 4 12 11-4-3-8-4-12-4s-8 1-12 4z\\" fill=\\"#E2E8F0\\"/></svg>";
       }}
 
       function buildEvaluations(s) {{
         var st = s.statuses || {{}};
-        var s5 = state.slot5Master === "greenblatt"
-          ? {{ id: "greenblatt", step: 5, master: "조엘 그린블라트", role: "MAGIC FORMULA", status: st.greenblatt || "FAIL", checks: [{{ label: "EY (≥8.0%)", val: fmtPct(s.earningsYield, false), ok: s.earningsYield >= 8 }}, {{ label: "ROIC (≥15.0%)", val: fmtPct(s.roic, false), ok: s.roic >= 15 }}, {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) && s.debtRatio <= 80 }}] }}
-          : {{ id: "fisher", step: 5, master: "켄 피셔", role: "PSR · 슈퍼스톡스", status: st.fisher || "FAIL", checks: [{{ label: "PSR (≤1.5배)", val: s.psr > 0 ? s.psr.toFixed(2) + "배" : "N/A", ok: s.psr > 0 && s.psr <= 1.5 }}, {{ label: "200일선 괴리 (≥-10%)", val: fmtPct(s.ma200GapPct, true), ok: s.ma200GapPct >= -10 }}, {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) && s.debtRatio <= 80 }}] }};
+        var slot5Card = state.slot5Master === "greenblatt"
+          ? {{
+              id: "greenblatt", step: 5, master: "조엘 그린블라트", role: "MAGIC FORMULA · 마법공식 우량주", status: st.greenblatt || "FAIL",
+              checks: [
+                {{ label: "이익수익률 EY (≥8.0%)", val: fmtPct(s.earningsYield, false), ok: s.earningsYield >= 8.0 }},
+                {{ label: "투하자본수익률 ROIC (≥15.0%)", val: fmtPct(s.roic, false), ok: s.roic >= 15.0 }},
+                {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) && s.debtRatio <= 80 }},
+                {{ label: "영업현금흐름 OCF (>0)", val: !isNum(s.ocfTtm) ? "N/A" : (s.ocfTtm > 0 ? "흑자" : "적자"), ok: s.ocfTtm > 0 }}
+              ]
+            }}
+          : {{
+              id: "fisher", step: 5, master: "켄 피셔", role: "PSR · 슈퍼스톡스 가치추세", status: st.fisher || "FAIL",
+              checks: [
+                {{ label: "주가매출비율 PSR (≤1.5배)", val: s.psr > 0 ? s.psr.toFixed(2) + "배" : "N/A", ok: (s.psr > 0 && s.psr <= 1.5) }},
+                {{ label: "200일선 추세 괴리 (≥-10%)", val: fmtPct(s.ma200GapPct, true), ok: s.ma200GapPct >= -10 }},
+                {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) && s.debtRatio <= 80 }},
+                {{ label: "영업현금흐름 OCF (>0)", val: !isNum(s.ocfTtm) ? "N/A" : (s.ocfTtm > 0 ? "흑자" : "적자"), ok: s.ocfTtm > 0 }}
+              ]
+            }};
         return [
-          {{ id: "oneil", step: 1, master: "윌리엄 오닐", role: "CAN SLIM", status: st.oneil, checks: [{{ label: "EPS 성장률 (≥25%)", val: fmtPct(s.epsGrowthQ, true), ok: s.epsGrowthQ >= 25 }}, {{ label: "ROE (≥17%)", val: fmtPct(s.roe, false), ok: s.roe >= 17 }}, {{ label: "RS (≥80)", val: String(Math.round(s.rsRating)), ok: s.rsRating >= 80 }}] }},
-          {{ id: "lynch", step: 2, master: "피터 린치", role: "GARP", status: st.lynch, checks: [{{ label: "PEGY (≤1.0)", val: isNum(s.pegy) && s.pegy < 50 ? s.pegy.toFixed(2) : "N/A", ok: s.pegy > 0 && s.pegy <= 1.0 }}, {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) && s.debtRatio <= 80 }}, {{ label: "PER (>0)", val: s.per > 0 ? s.per.toFixed(1) + "배" : "N/A", ok: s.per > 0 }}] }},
-          {{ id: "minervini", step: 3, master: "마크 미너비니", role: "SEPA", status: st.minervini, checks: [{{ label: "트렌드 8원칙", val: s.trendScore + " / 8", ok: s.trendScore >= 7 }}, {{ label: "정배열 (50>150>200)", val: (s.ma50 > s.ma150 && s.ma150 > s.ma200) ? "정배열" : "미충족", ok: (s.ma50 > s.ma150 && s.ma150 > s.ma200) }}, {{ label: "200일선 우상향", val: s.ma200Slope > 0 ? "상승" : "하락", ok: s.ma200Slope > 0 }}] }},
-          {{ id: "livermore", step: 4, master: "제시 리버모어", role: "PIVOT", status: st.livermore, checks: [{{ label: "피벗 가격", val: fmtPrice(s.pivotPrice, s.market), ok: true }}, {{ label: "피벗 괴리 (-2~+10%)", val: fmtPct(s.pivotGapPct, true), ok: s.pivotGapPct >= -2 && s.pivotGapPct <= 10 }}, {{ label: "거래량 배수 (≥1.5x)", val: s.volRatio.toFixed(2) + "x", ok: s.volRatio >= 1.5 }}] }},
-          s5
+          {{
+            id: "oneil", step: 1, master: "윌리엄 오닐", role: "CAN SLIM · 실적 주도주", status: st.oneil,
+            checks: [
+              {{ label: "분기/연간 EPS 성장률 (≥25%)", val: fmtPct(s.epsGrowthQ, true), ok: s.epsGrowthQ >= 25 }},
+              {{ label: "매출 ≥15% 또는 연간 EPS ≥20%", val: fmtPct(s.revGrowth, true) + " / EPS " + fmtPct(s.epsGrowthY, true), ok: (s.revGrowth >= 15 || s.epsGrowthY >= 20) }},
+              {{ label: "자기자본이익률 ROE (≥17%)", val: fmtPct(s.roe, false), ok: s.roe >= 17 }},
+              {{ label: "상대강도 RS (≥80)", val: String(Math.round(s.rsRating)), ok: s.rsRating >= 80 }},
+              {{ label: "영업현금흐름 OCF (>0)", val: !isNum(s.ocfTtm) ? "N/A" : (s.ocfTtm > 0 ? "흑자" : "적자"), ok: s.ocfTtm > 0 }}
+            ]
+          }},
+          {{
+            id: "lynch", step: 2, master: "피터 린치", role: "GARP · 저평가 재무건전", status: st.lynch,
+            checks: [
+              {{ label: "배당포함 PEGY (≤1.0)", val: isNum(s.pegy) && s.pegy < 50 ? s.pegy.toFixed(2) : "N/A", ok: (s.pegy > 0 && s.pegy <= 1.0) }},
+              {{ label: "부채비율 (≤80%)", val: fmtPct(s.debtRatio, false), ok: isNum(s.debtRatio) && s.debtRatio <= 80 }},
+              {{ label: "PER (>0)", val: s.per > 0 ? s.per.toFixed(1) + "배" : (s.isLoss ? "적자(N/A)" : "N/A"), ok: s.per > 0 }},
+              {{ label: "영업현금흐름 OCF (>0)", val: !isNum(s.ocfTtm) ? "N/A" : (s.ocfTtm > 0 ? "흑자" : "적자"), ok: s.ocfTtm > 0 }}
+            ]
+          }},
+          {{
+            id: "minervini", step: 3, master: "마크 미너비니", role: "SEPA · 정배열 & VCP", status: st.minervini,
+            checks: [
+              {{ label: "트렌드 템플릿 8원칙", val: s.trendScore + " / 8", ok: s.trendScore >= 7 }},
+              {{ label: "이평선 정배열 (50>150>200)", val: (s.ma50 > s.ma150 && s.ma150 > s.ma200) ? "정배열" : "미충족", ok: (s.ma50 > s.ma150 && s.ma150 > s.ma200) }},
+              {{ label: "200일선 우상향", val: s.ma200Slope > 0 ? "상승" : "하락", ok: s.ma200Slope > 0 }},
+              {{ label: "주간 변동성 (≤6.5%)", val: fmtPct(s.volW, false), ok: s.volW <= 6.5 }},
+              {{ label: "월간 변동성 (≤9.5%)", val: fmtPct(s.volM, false), ok: s.volM <= 9.5 }}
+            ]
+          }},
+          {{
+            id: "livermore", step: 4, master: "제시 리버모어", role: "PIVOT · 피벗 돌파 & 수급", status: st.livermore,
+            checks: [
+              {{ label: "피벗 저항선 가격", val: fmtPrice(s.pivotPrice, s.market), ok: true }},
+              {{ label: "피벗 대비 괴리 (-2~+10%)", val: fmtPct(s.pivotGapPct, true), ok: (s.pivotGapPct >= -2 && s.pivotGapPct <= 10) }},
+              {{ label: "거래량 배수 (≥1.5x)", val: s.volRatio.toFixed(2) + "x", ok: s.volRatio >= 1.5 }},
+              {{ label: "자동 손절선 (-10%)", val: fmtPrice(s.price * 0.9, s.market), ok: true }}
+            ]
+          }},
+          slot5Card
         ];
       }}
 
-      function renderStatusPill(st) {{ return st === "PASS" ? "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 fv-up\\">● 통과</span>" : (st === "WARN" ? "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 fv-gold\\">▲ 임박</span>" : "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 fv-down\\">✕ 탈락</span>"); }}
+      function renderStatusPill(st) {{ return st === "PASS" ? "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 fv-up border border-emerald-500/40\\">● 통과</span>" : (st === "WARN" ? "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 fv-gold border border-amber-500/40\\">▲ 임박</span>" : "<span class=\\"px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 fv-down border border-rose-500/35\\">✕ 탈락</span>"); }}
       function renderMiniDot(st, lb) {{ var c = st === "PASS" ? "bg-emerald-500/20 fv-up border-emerald-500/45" : (st === "WARN" ? "bg-amber-500/20 fv-gold border-amber-500/40" : "bg-rose-500/10 fv-down border-rose-500/30"); return "<span class=\\"inline-flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-extrabold border " + c + "\\">" + lb + "</span>"; }}
       function getIndexScoped(stocks) {{ return state.selectedIndex === "ALL" ? stocks : stocks.filter(function (s) {{ return Array.isArray(s.indices) && s.indices.indexOf(state.selectedIndex) !== -1; }}); }}
       function countComboMatches(stocks, keys) {{ return getIndexScoped(stocks).filter(function (s) {{ return keys.every(function (k) {{ var st = s.statuses ? s.statuses[k] : ""; return st === "PASS" || (state.includeWarn && st === "WARN"); }}); }}).length; }}
@@ -859,9 +890,12 @@ try:
         h.push("<div class=\\"grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4\\">");
         for (var i = 0; i < evals.length; i++) {{
           var ev = evals[i];
-          h.push("<article class=\\"fv-card border-l-4 " + (ev.status === "PASS" ? "border-l-emerald-500" : (ev.status === "WARN" ? "border-l-amber-500" : "border-l-rose-500")) + " rounded-2xl p-4 space-y-2\\"><div class=\\"flex justify-between\\"><div class=\\"flex items-center gap-2\\">" + getMasterAvatarSvg(ev.id, "w-10 h-10") + "<div><div class=\\"text-[10px] font-bold fv-blue\\">" + ev.step + "단계 · " + esc(ev.role) + "</div><div class=\\"font-extrabold\\">" + esc(ev.master) + "</div></div></div>" + renderStatusPill(ev.status) + "</div>");
-          for (var j = 0; j < ev.checks.length; j++) {{ var ck = ev.checks[j]; h.push("<div class=\\"flex justify-between text-xs fv-sub px-3 py-1.5 rounded-lg\\"><span>" + esc(ck.label) + "</span><span class=\\"font-bold\\">" + esc(ck.val) + " " + (ck.ok ? "<span class=\\"fv-up\\">✓</span>" : "<span class=\\"fv-down\\">✕</span>") + "</span></div>"); }}
-          h.push("</article>");
+          h.push("<article class=\\"fv-card border-l-4 " + (ev.status === "PASS" ? "border-l-emerald-500" : (ev.status === "WARN" ? "border-l-amber-500" : "border-l-rose-500")) + " rounded-2xl p-5 space-y-3\\"><div class=\\"flex items-start justify-between gap-2\\"><div class=\\"flex items-center gap-3\\">" + getMasterAvatarSvg(ev.id, "w-11 h-11") + "<div><span class=\\"text-[11px] font-bold fv-blue\\">" + ev.step + "단계 · " + esc(ev.role) + "</span><h3 class=\\"text-base font-extrabold fv-text-main mt-0.5\\">" + esc(ev.master) + "</h3></div></div>" + renderStatusPill(ev.status) + "</div><div class=\\"space-y-2 pt-1\\">");
+          for (var j = 0; j < ev.checks.length; j++) {{
+            var ck = ev.checks[j];
+            h.push("<div class=\\"flex items-center justify-between text-xs fv-sub px-3 py-2 rounded-lg\\"><span class=\\"fv-text-sub\\">" + esc(ck.label) + "</span><span class=\\"tabular-nums font-bold fv-text-main flex items-center gap-2\\">" + esc(ck.val) + " " + (ck.ok === true ? "<span class=\\"fv-up font-bold\\">✓</span>" : "<span class=\\"fv-down font-bold\\">✕</span>") + "</span></div>");
+          }}
+          h.push("</div></article>");
         }}
         h.push("</div></div>");
         return h.join("\\n");
@@ -926,30 +960,68 @@ try:
       function renderMain() {{
         var root = document.getElementById("main-root"); if (!root) return;
         if (state.selectedStock) {{ root.innerHTML = renderDetailView(state.selectedStock); mountLightweightChart(state.selectedStock); return; }}
-        var scanSt = window.__MS_DATA__.SCAN_STATUS, mStocks = state.stocksByMarket[state.market] || [], scoped = getIndexScoped(mStocks), filtered = getFilteredStocks(mStocks);
-        var s5 = state.slot5Master, dot5 = s5 === "greenblatt" ? "그" : "피", h = [];
-        if (window.__MS_DATA__.LOOKUP_WARN) h.push("<div class=\\"p-3 rounded-xl bg-amber-500/15 fv-gold text-xs font-bold\\">⚠ " + esc(window.__MS_DATA__.LOOKUP_WARN) + "</div>");
-        if (state.showGuide) h.push("<section class=\\"fv-card rounded-2xl p-4 text-xs\\"><strong>5대 대가 기준:</strong> 오닐(EPS≥25%, ROE≥17%, RS≥80) · 린치(PEGY≤1.0, 부채≤80%) · 미너비니(정배열 50>150>200) · 리버모어(피벗 돌파, 거래량≥1.5x) · 피셔(PSR≤1.5)/그린블라트(EY≥8%, ROIC≥15%)</section>");
-        if (scanSt.running) h.push("<div class=\\"px-4 py-2 rounded-xl bg-blue-500/10 border border-blue-500/35 text-xs flex justify-between items-center\\"><span class=\\"fv-blue font-bold\\">🔄 전종목 백그라운드 스캔 중: 국내 " + scanSt.krDone + "/" + scanSt.krTotal + " · 미국 " + scanSt.usDone + "/" + scanSt.usTotal + "</span><button type=\\"button\\" data-action=\\"sync-scan\\" class=\\"px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold\\">스캔반영 ↻</button></div>");
-        h.push("<section class=\\"flex flex-wrap justify-between gap-2\\"><div class=\\"inline-flex p-1 rounded-2xl fv-card\\"><button type=\\"button\\" data-action=\\"set-market\\" data-market=\\"KR\\" class=\\"px-4 py-2 rounded-xl text-xs font-extrabold " + (state.market === "KR" ? "bg-blue-600 text-white" : "fv-text-muted") + "\\">KR 국내 (" + state.stocksByMarket.KR.length + "/" + scanSt.krTotal + ")</button><button type=\\"button\\" data-action=\\"set-market\\" data-market=\\"US\\" class=\\"px-4 py-2 rounded-xl text-xs font-extrabold " + (state.market === "US" ? "bg-emerald-600 text-white" : "fv-text-muted") + "\\">US 미국 (" + state.stocksByMarket.US.length + "/" + scanSt.usTotal + ")</button></div><div class=\\"flex gap-1.5\\"><button type=\\"button\\" data-action=\\"toggle-warn-btn\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold " + (state.includeWarn ? "bg-amber-500/20 fv-gold" : "fv-card") + "\\">▲ 임박포함</button><button type=\\"button\\" data-action=\\"reset-universe\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold fv-card\\">전체 보기</button><button type=\\"button\\" data-action=\\"force-rescan\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-500/10 fv-down\\">🔄 재스캔</button></div></section>");
-        var cards = [
-          {{ k: "oneil", n: "윌리엄 오닐", sub: "1단계 · CAN SLIM", c: countComboMatches(mStocks, ["oneil"]) }},
-          {{ k: "lynch", n: "피터 린치", sub: "2단계 · GARP", c: countComboMatches(mStocks, ["lynch"]) }},
-          {{ k: "minervini", n: "마크 미너비니", sub: "3단계 · SEPA", c: countComboMatches(mStocks, ["minervini"]) }},
-          {{ k: "livermore", n: "제시 리버모어", sub: "4단계 · PIVOT", c: countComboMatches(mStocks, ["livermore"]) }},
-          {{ k: s5, n: s5 === "greenblatt" ? "그린블라트" : "켄 피셔", sub: s5 === "greenblatt" ? "5단계·마법공식" : "5단계·PSR", c: countComboMatches(mStocks, [s5]), sw: true }}
-        ];
-        h.push("<section class=\\"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5\\"><button type=\\"button\\" data-action=\\"reset-universe\\" class=\\"text-left rounded-xl p-3.5 fv-card\\"><div class=\\"text-[10px] font-bold fv-up\\">전종목 UNIVERSE</div><div class=\\"text-sm font-extrabold mt-1\\">" + (state.market === "KR" ? "코스피·코스닥" : "미국 상장") + "</div><div class=\\"text-xl font-extrabold mt-2\\">" + mStocks.length + "개</div></button>");
-        cards.forEach(function (cd) {{
-          var act = state.comboSelected[cd.k];
-          h.push("<div data-action=\\"toggle-combo\\" data-key=\\"" + cd.k + "\\" class=\\"cursor-pointer rounded-xl p-3.5 " + (act ? "fv-card ring-2 ring-emerald-500" : "fv-sub") + "\\"><div class=\\"flex items-center gap-2\\">" + getMasterAvatarSvg(cd.k, "w-9 h-9") + "<div><div class=\\"text-[10px] font-bold fv-blue\\">" + cd.sub + (cd.sw ? " <button type=\\"button\\" data-action=\\"switch-slot5\\" class=\\"ml-1 fv-purple\\">⇄</button>" : "") + "</div><div class=\\"text-sm font-extrabold\\">" + cd.n + "</div></div></div><div class=\\"mt-2 text-lg font-extrabold text-right\\">" + cd.c + "개</div></div>");
+
+        var scanSt = window.__MS_DATA__.SCAN_STATUS || {{ running: false, krDone: 0, krTotal: 0, usDone: 0, usTotal: 0 }};
+        var krDirCnt = scanSt.krTotal || 2373, usDirCnt = scanSt.usTotal || 508;
+        var mStocks = state.stocksByMarket[state.market] || [], meta = state.metaByMarket[state.market], indexScoped = getIndexScoped(mStocks), filtered = getFilteredStocks(mStocks);
+        var h = [];
+        if (window.__MS_DATA__.LOOKUP_WARN) h.push("<div class=\\"p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-bold fv-gold\\">⚠ " + esc(window.__MS_DATA__.LOOKUP_WARN) + "</div>");
+        if (state.showGuide) h.push("<section class=\\"fv-card border-emerald-500/40 rounded-2xl p-4 sm:p-5 space-y-3\\"><div class=\\"flex items-center justify-between gap-2\\"><h2 class=\\"text-sm sm:text-base font-extrabold fv-text-main\\">⚙ 5대 투자 대가 엄격 검증 기준</h2><button type=\\"button\\" onclick=\\"document.getElementById('toggle-guide-btn').click()\\" class=\\"px-2.5 py-1 rounded-lg text-xs font-bold fv-sub fv-text-sub\\">✕ 닫기</button></div><div class=\\"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs\\"><div class=\\"fv-sub rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold fv-up\\">1. 윌리엄 오닐 (CAN SLIM)</div><div class=\\"fv-text-sub\\">EPS ≥ 25% · 매출 ≥ 15% · ROE ≥ 17% · RS ≥ 80 · OCF 흑자</div></div><div class=\\"fv-sub rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold fv-gold\\">2. 피터 린치 (GARP)</div><div class=\\"fv-text-sub\\">PER &gt; 0 · 배당포함 PEGY ≤ 1.0 · 부채비율 ≤ 80% · OCF 흑자</div></div><div class=\\"fv-sub rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold fv-blue\\">3. 마크 미너비니 (SEPA)</div><div class=\\"fv-text-sub\\">트렌드 8원칙 정배열 · 주간변동성 ≤ 6.5% · 월간 ≤ 9.5%</div></div><div class=\\"fv-sub rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold fv-down\\">4. 제시 리버모어 (PIVOT)</div><div class=\\"fv-text-sub\\">피벗 저항선 -2% ~ +10% 돌파 · 거래량 배수 ≥ 1.5x</div></div><div class=\\"fv-sub rounded-xl p-3 space-y-1\\"><div class=\\"font-extrabold fv-purple\\">5. " + (state.slot5Master === "greenblatt" ? "조엘 그린블라트 (마법공식)" : "켄 피셔 (PSR)") + "</div><div class=\\"fv-text-sub\\">" + (state.slot5Master === "greenblatt" ? "EY ≥ 8% · ROIC ≥ 15% · 부채 ≤ 80% · OCF 흑자" : "PSR ≤ 1.5배 · 200일선 ≥ -10% · 부채 ≤ 80% · OCF 흑자") + "</div></div></div></section>");
+        if (scanSt.running) h.push("<div class=\\"px-4 py-2.5 rounded-xl bg-blue-500/10 border border-blue-500/35 text-xs flex flex-wrap items-center justify-between gap-2\\"><span class=\\"fv-blue font-bold\\">🔄 전종목 실시간 풀스캔 진행 중: 국내 " + scanSt.krDone.toLocaleString() + " / " + krDirCnt.toLocaleString() + "개 · 미국 " + scanSt.usDone.toLocaleString() + " / " + usDirCnt.toLocaleString() + "개 완료</span><button type=\\"button\\" data-action=\\"sync-scan\\" class=\\"px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold\\">방금 스캔된 종목 즉시 반영 ↻</button></div>");
+
+        h.push("<section class=\\"flex flex-wrap items-center justify-between gap-3\\"><div class=\\"inline-flex p-1 rounded-2xl fv-card\\"><button type=\\"button\\" data-action=\\"set-market\\" data-market=\\"KR\\" class=\\"px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors " + (state.market === "KR" ? "bg-blue-600 text-white shadow" : "fv-text-muted") + "\\">KR 국내 전종목 (" + state.stocksByMarket.KR.length.toLocaleString() + " / " + krDirCnt.toLocaleString() + ")</button><button type=\\"button\\" data-action=\\"set-market\\" data-market=\\"US\\" class=\\"px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-colors " + (state.market === "US" ? "bg-emerald-600 text-white shadow" : "fv-text-muted") + "\\">US 미국 전종목 (" + state.stocksByMarket.US.length.toLocaleString() + " / " + usDirCnt.toLocaleString() + ")</button></div><div class=\\"flex items-center gap-1.5\\">");
+        (state.market === "KR" ? [{{ k: "ALL", l: "전체" }}, {{ k: "KOSPI", l: "코스피" }}, {{ k: "KOSDAQ", l: "코스닥" }}] : [{{ k: "ALL", l: "전체" }}, {{ k: "NASDAQ", l: "나스닥" }}, {{ k: "SP500", l: "S&P 500" }}]).forEach(function (io) {{
+          h.push("<button type=\\"button\\" data-action=\\"set-index\\" data-index=\\"" + io.k + "\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold transition-colors " + (state.selectedIndex === io.k ? "bg-slate-900 text-white shadow-sm" : "fv-card fv-text-sub") + "\\">" + io.l + "</button>");
         }});
+        h.push("</div></section>");
+
+        var topPicks = indexScoped.filter(function(x) {{ return getDynamicPassCount(x) >= 3; }}).slice(0, 7);
+        if (topPicks.length > 0) {{
+          h.push("<section class=\\"fv-card rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2\\"><div class=\\"flex flex-wrap items-center gap-2\\"><span class=\\"text-xs font-extrabold fv-text-main\\">🔥 전종목 스캔 3·4·5관왕 포착:</span>");
+          topPicks.forEach(function(tp) {{ h.push("<button type=\\"button\\" data-action=\\"select-stock\\" data-id=\\"" + esc(tp.id) + "\\" class=\\"px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/15 border border-emerald-500/35 fv-up\\">" + esc(tp.name) + " (" + getDynamicPassCount(tp) + "/5)</button>"); }});
+          h.push("</div><div class=\\"text-[11px] fv-text-muted\\">" + esc((meta && meta.source) || "") + " · " + esc((meta && meta.updatedAt) || "") + "</div></section>");
+        }}
+
+        var s5Key = state.slot5Master;
+        var cOneil = countComboMatches(mStocks, ["oneil"]), cLynch = countComboMatches(mStocks, ["lynch"]), cMin = countComboMatches(mStocks, ["minervini"]), cLiv = countComboMatches(mStocks, ["livermore"]), cSlot5 = countComboMatches(mStocks, [s5Key]);
+        var cCrown2 = indexScoped.filter(function (s) {{ return getDynamicPassCount(s) >= 2; }}).length, cCrown3 = indexScoped.filter(function (s) {{ return getDynamicPassCount(s) >= 3; }}).length, cCrown4 = indexScoped.filter(function (s) {{ return getDynamicPassCount(s) >= 4; }}).length, cCrown5 = indexScoped.filter(function (s) {{ return getDynamicPassCount(s) >= 5; }}).length, cShortTrend = indexScoped.filter(isShortTermTrendMomentum).length;
+
+        h.push("<section class=\\"fv-card rounded-2xl p-4 space-y-3.5\\"><div class=\\"flex flex-wrap items-center justify-between gap-2\\"><div class=\\"flex flex-wrap items-center gap-2\\"><div class=\\"inline-flex p-1 rounded-xl fv-sub\\"><button type=\\"button\\" data-action=\\"set-filter-mode\\" data-mode=\\"COMBO\\" class=\\"px-3 py-1.5 rounded-lg text-xs font-bold " + (state.filterMode === "COMBO" ? "bg-emerald-600 text-white shadow-sm" : "fv-text-muted") + "\\">자유 조합 (멀티 선택)</button><button type=\\"button\\" data-action=\\"set-filter-mode\\" data-mode=\\"PIPELINE\\" class=\\"px-3 py-1.5 rounded-lg text-xs font-bold " + (state.filterMode === "PIPELINE" ? "bg-blue-600 text-white shadow-sm" : "fv-text-muted") + "\\">순차 파이프라인 (1→5단계)</button></div>");
+        if (state.filterMode === "COMBO") h.push("<div class=\\"inline-flex p-1 rounded-xl fv-sub\\"><button type=\\"button\\" data-action=\\"set-combo-logic\\" data-logic=\\"AND\\" class=\\"px-2.5 py-1 rounded-lg text-[11px] font-bold " + (state.comboLogic === "AND" ? "bg-blue-600 text-white" : "fv-text-muted") + "\\">AND 모두충족</button><button type=\\"button\\" data-action=\\"set-combo-logic\\" data-logic=\\"OR\\" class=\\"px-2.5 py-1 rounded-lg text-[11px] font-bold " + (state.comboLogic === "OR" ? "bg-amber-500 text-white" : "fv-text-muted") + "\\">OR 하나이상</button></div>");
+        h.push("<button type=\\"button\\" data-action=\\"toggle-warn-btn\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold border " + (state.includeWarn ? "bg-amber-500/20 fv-gold border-amber-500/45" : "fv-sub fv-text-sub") + "\\">▲ 임박포함</button><button type=\\"button\\" data-action=\\"reset-universe\\" class=\\"px-3 py-1.5 rounded-xl text-xs font-bold fv-sub fv-text-main\\">전체 보기</button></div><button type=\\"button\\" data-action=\\"force-rescan\\" class=\\"px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 fv-down border border-rose-500/30 font-semibold text-[11px]\\">🔄 전종목 처음부터 재스캔</button></div>");
+
+        var slot5CardDef = s5Key === "greenblatt"
+          ? {{ k: "greenblatt", step: "5단계·마법공식", name: "조엘 그린블라트", sub: "자본효율성(ROIC)과 이익수익률이 높은 우량주", rule: "EY≥8% · ROIC≥15% · 부채≤80%", cnt: cSlot5, pipeStage: "5", ring: "ring-2 ring-teal-500 border-teal-500 bg-teal-500/10", badge: "fv-purple", switchLabel: "⇄피셔" }}
+          : {{ k: "fisher", step: "5단계·PSR", name: "켄 피셔", sub: "매출 대비 저평가 슈퍼스톡 가치추세주", rule: "PSR≤1.5배 · 200일선≥-10% · OCF 흑자", cnt: cSlot5, pipeStage: "5", ring: "ring-2 ring-purple-500 border-purple-500 bg-purple-500/10", badge: "fv-purple", switchLabel: "⇄그린블라트" }};
+        var cards = [
+          {{ k: "oneil", step: "1단계 · CAN SLIM", name: "윌리엄 오닐", sub: "실적이 폭발하는 시장 최강 주도주", rule: "EPS≥25% · 매출≥15% · ROE≥17% · RS≥80", cnt: cOneil, pipeStage: "1", ring: "ring-2 ring-emerald-500 border-emerald-500 bg-emerald-500/10", badge: "fv-up" }},
+          {{ k: "lynch", step: "2단계 · GARP", name: "피터 린치", sub: "망하지 않고 성장 대비 싼 알짜 기업", rule: "PEGY≤1.0 · 부채비율≤80%", cnt: cLynch, pipeStage: "2", ring: "ring-2 ring-amber-500 border-amber-500 bg-amber-500/10", badge: "fv-gold" }},
+          {{ k: "minervini", step: "3단계 · SEPA", name: "마크 미너비니", sub: "매집 완료 2단계 상승 초입주", rule: "50>150>200 정배열 · VCP 수렴", cnt: cMin, pipeStage: "3", ring: "ring-2 ring-blue-500 border-blue-500 bg-blue-500/10", badge: "fv-blue" }},
+          {{ k: "livermore", step: "4단계 · PIVOT", name: "제시 리버모어", sub: "피벗 저항선 거래량 돌파주", rule: "피벗 -2~+10% · 거래량≥1.5x", cnt: cLiv, pipeStage: "4", ring: "ring-2 ring-rose-500 border-rose-500 bg-rose-500/10", badge: "fv-down" }},
+          slot5CardDef
+        ];
+        var isUniActive = state.filterMode === "COMBO" ? (!state.shortTrendMode && !state.comboSelected.oneil && !state.comboSelected.lynch && !state.comboSelected.minervini && !state.comboSelected.livermore && !state.comboSelected[s5Key] && state.minCrowns === 0) : state.stageFilter === "ALL";
+        h.push("<div class=\\"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5\\"><button type=\\"button\\" data-action=\\"reset-universe\\" class=\\"text-left rounded-xl p-3.5 transition-all flex flex-col justify-between " + (isUniActive ? "fv-card ring-2 ring-emerald-500 border-emerald-500" : "fv-sub hover:opacity-90") + "\\"><div><span class=\\"text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 fv-up\\">전종목 UNIVERSE</span><div class=\\"text-sm font-extrabold fv-text-main mt-2\\">" + (state.market === "KR" ? "코스피·코스닥 전종목" : "미국 상장 전종목") + "</div><div class=\\"text-[11px] fv-text-muted mt-0.5\\">전체 대상 실시간 스캔 완료분</div></div><div class=\\"mt-3 pt-2 border-t border-[var(--border-main)] flex items-baseline justify-between tabular-nums\\"><span class=\\"text-[11px] fv-text-muted\\">스캔 완료 종목</span><span class=\\"text-xl font-extrabold fv-text-main\\">" + mStocks.length.toLocaleString() + "<span class=\\"text-xs font-normal fv-text-muted ml-0.5\\">개</span></span></div></button>");
+        cards.forEach(function (c) {{
+          var isCardActive = state.filterMode === "COMBO" ? state.comboSelected[c.k] : state.stageFilter === c.pipeStage;
+          var displayCnt = state.filterMode === "COMBO" ? c.cnt : indexScoped.filter(function (s) {{ return getDynamicPipelineStage(s) >= Number(c.pipeStage); }}).length;
+          var actionAttr = state.filterMode === "COMBO" ? ("data-action=\\"toggle-combo\\" data-key=\\"" + c.k + "\\"") : ("data-action=\\"set-stage\\" data-stage=\\"" + c.pipeStage + "\\"");
+          h.push("<div " + actionAttr + " role=\\"button\\" tabindex=\\"0\\" class=\\"cursor-pointer text-left rounded-xl p-3.5 transition-all flex flex-col justify-between " + (isCardActive ? ("fv-card " + c.ring) : "fv-sub hover:opacity-90") + "\\"><div><div class=\\"flex items-center gap-2\\">" + getMasterAvatarSvg(c.k, "w-9 h-9") + "<div class=\\"min-w-0 flex-1\\"><div class=\\"flex items-center justify-between gap-1 flex-nowrap\\"><span class=\\"text-[10px] font-bold whitespace-nowrap truncate " + c.badge + "\\">" + c.step + "</span>" + (c.switchLabel ? ("<button type=\\"button\\" data-action=\\"switch-slot5\\" class=\\"px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 fv-purple text-[9px] font-extrabold whitespace-nowrap shrink-0\\">" + c.switchLabel + "</button>") : ("<span class=\\"text-[10px] font-bold shrink-0 " + (isCardActive ? "fv-up" : "fv-text-muted") + "\\">" + (isCardActive ? "✓" : "□") + "</span>")) + "</div><div class=\\"text-sm font-extrabold fv-text-main truncate mt-0.5\\">" + c.name + "</div></div></div><div class=\\"text-[11px] fv-text-sub mt-2 leading-snug\\">" + c.sub + "</div><div class=\\"text-[10px] fv-text-muted mt-1\\">" + c.rule + "</div></div><div class=\\"mt-2.5 pt-2 border-t border-[var(--border-main)] flex items-baseline justify-between tabular-nums\\"><span class=\\"text-[11px] fv-text-muted\\">" + (state.filterMode === "COMBO" ? "단독 통과" : "누적 통과") + "</span><span class=\\"text-lg font-extrabold fv-text-main\\">" + displayCnt.toLocaleString() + "<span class=\\"text-xs font-normal fv-text-muted ml-0.5\\">개</span></span></div></div>");
+        }});
+        h.push("</div>");
+
+        if (state.filterMode === "COMBO") {{
+          var s5Short = s5Key === "greenblatt" ? "그린블라트" : "피셔";
+          h.push("<div class=\\"flex flex-wrap items-center gap-1.5 pt-1 text-[11px]\\"><span class=\\"fv-text-muted font-bold mr-1\\">원클릭 프리셋:</span><button type=\\"button\\" data-action=\\"apply-short-trend\\" class=\\"px-2.5 py-1 rounded-lg font-extrabold border transition-all " + (state.shortTrendMode ? "bg-rose-600 text-white border-rose-500 shadow-sm" : "bg-rose-500/15 fv-down border-rose-500/40 hover:bg-rose-500/25") + "\\">🚀 단기추세추종 (" + cShortTrend + ")</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-keys=\\"\\" data-min=\\"5\\" class=\\"px-2.5 py-1 rounded-lg fv-sub border-purple-500/40 fv-purple font-bold\\">👑 5관왕 (" + cCrown5 + ")</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-keys=\\"\\" data-min=\\"4\\" class=\\"px-2.5 py-1 rounded-lg fv-sub border-emerald-500/35 fv-up font-bold\\">🏆 4관왕↑ (" + cCrown4 + ")</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-keys=\\"\\" data-min=\\"3\\" class=\\"px-2.5 py-1 rounded-lg fv-sub fv-text-main font-bold\\">🔥 3관왕↑ (" + cCrown3 + ")</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-keys=\\"\\" data-min=\\"2\\" class=\\"px-2.5 py-1 rounded-lg fv-sub fv-text-main font-bold\\">✨ 2관왕↑ (" + cCrown2 + ")</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-keys=\\"lynch," + s5Key + "\\" data-min=\\"0\\" class=\\"px-2.5 py-1 rounded-lg fv-sub border-purple-500/30 fv-purple\\">🟣 린치+" + s5Short + " (" + countComboMatches(mStocks, ["lynch", s5Key]) + ")</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-keys=\\"oneil," + s5Key + "\\" data-min=\\"0\\" class=\\"px-2.5 py-1 rounded-lg fv-sub fv-text-sub\\">⚡ 오닐+" + s5Short + " (" + countComboMatches(mStocks, ["oneil", s5Key]) + ")</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-keys=\\"oneil,livermore\\" data-min=\\"0\\" class=\\"px-2.5 py-1 rounded-lg fv-sub fv-text-sub\\">🔥 오닐+리버모어 (" + countComboMatches(mStocks, ["oneil", "livermore"]) + ")</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-keys=\\"oneil,lynch\\" data-min=\\"0\\" class=\\"px-2.5 py-1 rounded-lg fv-sub fv-text-sub\\">💎 오닐+린치 (" + countComboMatches(mStocks, ["oneil", "lynch"]) + ")</button></div>");
+        }}
         h.push("</section>");
-        h.push("<div class=\\"flex flex-wrap gap-1.5 text-[11px]\\"><button type=\\"button\\" data-action=\\"apply-short-trend\\" class=\\"px-2.5 py-1 rounded-lg font-bold " + (state.shortTrendMode ? "bg-rose-600 text-white" : "bg-rose-500/15 fv-down") + "\\">🚀 단기추세추종 (" + scoped.filter(isShortTermTrendMomentum).length + ")</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-min=\\"4\\" class=\\"px-2.5 py-1 rounded-lg fv-card fv-up font-bold\\">🏆 4관왕↑</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-min=\\"3\\" class=\\"px-2.5 py-1 rounded-lg fv-card font-bold\\">🔥 3관왕↑</button><button type=\\"button\\" data-action=\\"apply-preset\\" data-min=\\"2\\" class=\\"px-2.5 py-1 rounded-lg fv-card font-bold\\">✨ 2관왕↑</button></div>");
-        h.push("<section class=\\"fv-card rounded-2xl overflow-visible\\"><div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex justify-between text-xs\\"><span class=\\"font-bold\\">조건 추출 결과 <span class=\\"fv-up\\">" + filtered.length + "</span>개</span><span class=\\"fv-text-muted\\">종목 클릭 시 차트·지표 즉시 표출</span></div><table class=\\"w-full text-left border-collapse text-xs\\"><thead><tr><th class=\\"fv-sticky-th px-4 py-3 cursor-pointer\\" data-action=\\"sort\\" data-key=\\"name\\">종목</th><th class=\\"fv-sticky-th px-3 py-3 text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"price\\">현재가</th><th class=\\"fv-sticky-th px-3 py-3 text-center cursor-pointer\\" data-action=\\"sort\\" data-key=\\"passCount\\">5대 대가</th><th class=\\"fv-sticky-th px-3 py-3 text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"rsRating\\">RS</th><th class=\\"fv-sticky-th px-3 py-3 text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"per\\">PER</th><th class=\\"fv-sticky-th px-3 py-3 text-center\\">" + (s5 === "greenblatt" ? "EY/ROIC" : "PSR") + "</th><th class=\\"fv-sticky-th px-3 py-3 text-right\\">피벗/거래량</th><th class=\\"fv-sticky-th px-3 py-3 text-center\\">도구</th></tr></thead><tbody class=\\"divide-y divide-[var(--border-main)]\\">");
+
+        var col5Header = s5Key === "greenblatt" ? "EY/ROIC" : "PSR", dot5Label = s5Key === "greenblatt" ? "그" : "피";
+        h.push("<section class=\\"fv-card rounded-2xl overflow-visible\\"><div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex flex-wrap items-center justify-between gap-2 text-xs\\"><div class=\\"font-bold fv-text-main\\">조건 추출 결과 <span class=\\"fv-up tabular-nums\\">" + filtered.length.toLocaleString() + "</span>개 보통주</div><div class=\\"fv-text-muted\\">종목 클릭 시 투자지표와 일봉 차트가 즉시 표출됩니다</div></div><table class=\\"w-full text-left border-collapse text-xs\\"><thead><tr><th class=\\"fv-sticky-th px-4 py-3 fv-text-muted font-bold cursor-pointer\\" data-action=\\"sort\\" data-key=\\"name\\">종목</th><th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"price\\">현재가</th><th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center cursor-pointer\\" data-action=\\"sort\\" data-key=\\"passCount\\">5대 대가 (오·린·미·리·" + dot5Label + ")</th><th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"rsRating\\">RS</th><th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"per\\">PER</th><th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pegy\\">PEGY</th><th class=\\"fv-sticky-th px-3 py-3 font-extrabold text-center fv-purple cursor-pointer\\" data-action=\\"sort\\" data-key=\\"" + (s5Key === "greenblatt" ? "roic" : "psr") + "\\">" + col5Header + "</th><th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"debtRatio\\">부채비율</th><th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-right cursor-pointer\\" data-action=\\"sort\\" data-key=\\"pivotGapPct\\">피벗/거래량</th><th class=\\"fv-sticky-th px-3 py-3 fv-text-muted font-bold text-center\\">도구</th></tr></thead><tbody class=\\"divide-y divide-[var(--border-main)]\\">");
         filtered.slice(0, state.visibleLimit).forEach(function (s) {{
-          var st = s.statuses || {{}}, pCnt = getDynamicPassCount(s);
-          h.push("<tr class=\\"fv-row cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\"><td class=\\"px-4 py-3\\"><div class=\\"font-bold\\">" + esc(s.name) + "</div><div class=\\"text-[11px] fv-text-muted\\">" + esc(s.ticker) + "</div></td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] " + (s.changePct >= 0 ? "fv-up" : "fv-down") + "\\">" + fmtPct(s.changePct, true) + "</div></td><td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st[s5], dot5) + "<span class=\\"ml-1 font-bold\\">" + pCnt + "/5</span></div></td><td class=\\"px-3 py-3 text-right font-bold\\">" + Math.round(s.rsRating) + "</td><td class=\\"px-3 py-3 text-right\\">" + (s.per > 0 ? s.per.toFixed(1) : "N/A") + "</td><td class=\\"px-3 py-3 text-center\\">" + (s5 === "greenblatt" ? (fmtPct(s.earningsYield, false) + "/" + fmtPct(s.roic, false)) : (s.psr > 0 ? s.psr.toFixed(2) : "N/A")) + "</td><td class=\\"px-3 py-3 text-right\\">" + fmtPct(s.pivotGapPct, true) + " (" + s.volRatio.toFixed(1) + "x)</td><td class=\\"px-3 py-3 text-center\\"><button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(s.ticker) + "\\" data-name=\\"" + esc(s.name) + "\\" data-market=\\"" + esc(s.market) + "\\" class=\\"px-2 py-1 rounded bg-amber-500/15 fv-gold text-[11px] font-bold\\">백테스트</button></td></tr>");
+          var st = s.statuses || {{}}, pCnt = getDynamicPassCount(s), chgCls = isNum(s.changePct) && s.changePct >= 0 ? "fv-up" : "fv-down";
+          var col5ValHtml = s5Key === "greenblatt" ? ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (st.greenblatt === "PASS" ? "fv-purple" : "fv-text-muted") + "\\">" + fmtPct(s.earningsYield, false) + " / " + fmtPct(s.roic, false) + "</td>") : ("<td class=\\"px-3 py-3 text-center tabular-nums font-bold " + (s.psr > 0 && s.psr <= 1.5 ? "fv-purple" : "fv-text-muted") + "\\">" + (s.psr > 0 ? s.psr.toFixed(2) : "N/A") + "</td>");
+          h.push("<tr class=\\"fv-row transition-colors cursor-pointer\\" data-action=\\"select-stock\\" data-id=\\"" + esc(s.id) + "\\"><td class=\\"px-4 py-3\\"><div class=\\"font-bold fv-text-main\\">" + esc(s.name) + "</div><div class=\\"text-[11px] fv-text-muted\\">" + esc(s.ticker) + (s.indices && s.indices.length ? (" · " + esc(s.indices.join("/"))) : "") + "</div></td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"font-bold fv-text-main\\">" + fmtPrice(s.price, s.market) + "</div><div class=\\"text-[11px] font-semibold " + chgCls + "\\">" + fmtPct(s.changePct, true) + "</div></td><td class=\\"px-3 py-3 text-center\\"><div class=\\"inline-flex items-center gap-1\\">" + renderMiniDot(st.oneil, "오") + renderMiniDot(st.lynch, "린") + renderMiniDot(st.minervini, "미") + renderMiniDot(st.livermore, "리") + renderMiniDot(st[s5Key], dot5Label) + "<span class=\\"ml-1 font-extrabold tabular-nums " + (pCnt >= 3 ? "fv-up" : "fv-text-sub") + "\\">" + pCnt + "/5</span></div></td><td class=\\"px-3 py-3 text-right tabular-nums font-bold " + (isNum(s.rsRating) && s.rsRating >= 80 ? "fv-up" : "fv-text-sub") + "\\">" + Math.round(s.rsRating) + "</td><td class=\\"px-3 py-3 text-right tabular-nums font-bold fv-text-main\\">" + (s.per > 0 ? s.per.toFixed(1) : "N/A") + "</td><td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + (isNum(s.pegy) && s.pegy < 50 ? s.pegy.toFixed(2) : "N/A") + "</td>" + col5ValHtml + "<td class=\\"px-3 py-3 text-right tabular-nums fv-text-sub\\">" + fmtPct(s.debtRatio, false) + "</td><td class=\\"px-3 py-3 text-right tabular-nums\\"><div class=\\"fv-text-main\\">" + fmtPct(s.pivotGapPct, true) + "</div><div class=\\"text-[10px] font-bold " + (s.volRatio >= 1.5 ? "fv-down" : "fv-text-muted") + "\\">" + s.volRatio.toFixed(1) + "x</div></td><td class=\\"px-3 py-3 text-center\\"><button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(s.ticker) + "\\" data-name=\\"" + esc(s.name) + "\\" data-market=\\"" + esc(s.market) + "\\" class=\\"px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 fv-gold text-[11px] font-bold\\">백테스트</button></td></tr>");
         }});
         h.push("</tbody></table></section>"); root.innerHTML = h.join("\\n");
       }}
@@ -980,12 +1052,21 @@ try:
         else if (act === "open-stock-backtest") {{ e.stopPropagation(); state.backtest.open = true; state.backtest.mode = "SINGLE"; state.backtest.ticker = el.getAttribute("data-ticker"); renderBacktestModal(); executeBacktest(); }}
         else if (act === "close-backtest") {{ state.backtest.open = false; renderBacktestModal(); }}
         else if (act === "pick-dir-item") openStockByTickerOrQuery(el.getAttribute("data-ticker"), "", el.getAttribute("data-name"));
-        else if (act === "set-market") {{ state.market = el.getAttribute("data-market"); state.selectedStock = null; renderMain(); }}
+        else if (act === "set-market") {{ state.market = el.getAttribute("data-market"); state.selectedIndex = "ALL"; state.selectedStock = null; renderMain(); }}
+        else if (act === "set-index") {{ state.selectedIndex = el.getAttribute("data-index"); renderMain(); }}
+        else if (act === "set-filter-mode") {{ state.filterMode = el.getAttribute("data-mode"); state.shortTrendMode = false; renderMain(); }}
+        else if (act === "set-combo-logic") {{ state.comboLogic = el.getAttribute("data-logic"); state.shortTrendMode = false; renderMain(); }}
+        else if (act === "set-stage") {{ state.stageFilter = el.getAttribute("data-stage"); state.shortTrendMode = false; renderMain(); }}
         else if (act === "toggle-warn-btn") {{ state.includeWarn = !state.includeWarn; renderMain(); }}
         else if (act === "apply-short-trend") {{ state.shortTrendMode = !state.shortTrendMode; renderMain(); }}
-        else if (act === "reset-universe") {{ state.comboSelected = {{ oneil: false, lynch: false, minervini: false, livermore: false, fisher: false, greenblatt: false }}; state.minCrowns = 0; state.shortTrendMode = false; renderMain(); }}
+        else if (act === "reset-universe") {{ state.comboSelected = {{ oneil: false, lynch: false, minervini: false, livermore: false, fisher: false, greenblatt: false }}; state.minCrowns = 0; state.stageFilter = "ALL"; state.shortTrendMode = false; renderMain(); }}
         else if (act === "toggle-combo") {{ var k2 = el.getAttribute("data-key"); state.comboSelected[k2] = !state.comboSelected[k2]; state.minCrowns = 0; state.shortTrendMode = false; renderMain(); }}
-        else if (act === "apply-preset") {{ state.minCrowns = Number(el.getAttribute("data-min") || 0); state.shortTrendMode = false; renderMain(); }}
+        else if (act === "apply-preset") {{
+          var ks = el.getAttribute("data-keys") || "", mc = Number(el.getAttribute("data-min") || 0);
+          state.comboSelected = {{ oneil: false, lynch: false, minervini: false, livermore: false, fisher: false, greenblatt: false }};
+          if (ks) ks.split(",").forEach(function (kk) {{ if (kk) state.comboSelected[kk] = true; }});
+          state.comboLogic = "AND"; state.minCrowns = mc; state.shortTrendMode = false; state.sortKey = "passCount"; state.sortDir = "desc"; renderMain();
+        }}
         else if (act === "sort") {{ var sk = el.getAttribute("data-key"); if (state.sortKey === sk) state.sortDir = state.sortDir === "desc" ? "asc" : "desc"; else {{ state.sortKey = sk; state.sortDir = "desc"; }} renderMain(); }}
         else if (act === "select-stock") {{ var f = state.stocksByMarket.KR.concat(state.stocksByMarket.US).find(function (x) {{ return x.id === el.getAttribute("data-id"); }}); if (f) selectStockInstant(f); }}
         else if (act === "back-to-list") {{ state.selectedStock = null; renderMain(); }}

@@ -4,7 +4,6 @@ import os
 import re
 import threading
 import time
-import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import numpy as np
@@ -256,15 +255,20 @@ def fetch_naver_mobile_market_page(args):
             chg = num(s.get("fluctuationsRatio"))
             mcap_eok = num(s.get("marketValue"))
             out.append({
-                "ticker": code, "name": name, "market": "KR", "indices": [mkt],
-                "price": px, "chg": chg, "mcap_eok": mcap_eok,
+                "ticker": code,
+                "name": name,
+                "market": "KR",
+                "indices": [mkt],
+                "price": px,
+                "chg": chg,
+                "mcap_eok": mcap_eok,
                 "searchKeys": f"{code} {name}".upper()
             })
     except Exception:
         pass
     return out
 
-@st.cache_data(ttl=3600 * 6, show_spinner=False)
+@st.cache_data(ttl=3600 * 6)
 def get_all_market_directories():
     kr_map = {}
 
@@ -729,7 +733,13 @@ def global_scanner_store():
             updated_at = saved.get("updatedAt", "")
     except Exception:
         pass
-    return {"KR": kr_records, "US": us_records, "updatedAt": updated_at, "lock": threading.Lock(), "running": False}
+    return {
+        "KR": kr_records,
+        "US": us_records,
+        "updatedAt": updated_at,
+        "lock": threading.Lock(),
+        "running": False
+    }
 
 def persist_scan_cache(store):
     try:
@@ -770,18 +780,19 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
                 pass
 
             if kr_todo:
-                with ThreadPoolExecutor(max_workers=12) as ex:
+                with ThreadPoolExecutor(max_workers=24) as ex:
                     for idx, rec in enumerate(ex.map(lambda it: scan_one_kr_stock(it, bench_kr, now_str), kr_todo), 1):
                         if rec:
                             with store["lock"]:
                                 store["KR"][rec["ticker"]] = rec
-                        if idx % 50 == 0:
+                        if idx % 100 == 0:
                             persist_scan_cache(store)
                 persist_scan_cache(store)
 
             if us_todo:
-                for start_i in range(0, len(us_todo), 50):
-                    sub = us_todo[start_i:start_i + 50]
+                chunk_size = 100
+                for start_i in range(0, len(us_todo), chunk_size):
+                    sub = us_todo[start_i:start_i + chunk_size]
                     syms = [x["ticker"] for x in sub]
                     try:
                         raw_us = yf.download(syms, period="1y", group_by="ticker", threads=True, progress=False, auto_adjust=True)
@@ -797,7 +808,7 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
                                 df_sub = None
                         return scan_one_us_stock(it, df_sub, bench_us, now_str)
 
-                    with ThreadPoolExecutor(max_workers=8) as ex:
+                    with ThreadPoolExecutor(max_workers=16) as ex:
                         for rec in ex.map(proc_us, sub):
                             if rec:
                                 with store["lock"]:
@@ -811,118 +822,117 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
     t.start()
 
 # =========================================================
-# 5. 메인 실행부 (안전 부팅 + 에러 방어)
+# 5. 실행 및 프론트엔드 페이로드 조립
 # =========================================================
-try:
-    kr_dir, us_dir = get_all_market_directories()
-    store = global_scanner_store()
+kr_dir, us_dir = get_all_market_directories()
+store = global_scanner_store()
 
-    # 메모리 초과 방지를 위해 최초 부팅 시 상위 20개만 즉시 동기 스캔, 나머지는 백그라운드 스캔
-    if len(store["KR"]) < 15:
-        now_init = (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
-        with ThreadPoolExecutor(max_workers=10) as ex:
-            for r in ex.map(lambda it: scan_one_kr_stock(it, 0.0, now_init), kr_dir[:20]):
-                if r:
-                    store["KR"][r["ticker"]] = r
-        store["updatedAt"] = now_init
-        persist_scan_cache(store)
+if len(store["KR"]) < 80:
+    now_init = (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
+    seed_kr = kr_dir[:100]
+    with ThreadPoolExecutor(max_workers=24) as ex:
+        for r in ex.map(lambda it: scan_one_kr_stock(it, 0.0, now_init), seed_kr):
+            if r:
+                store["KR"][r["ticker"]] = r
+    store["updatedAt"] = now_init
+    persist_scan_cache(store)
 
-    if len(store["US"]) < 10:
-        now_init = store["updatedAt"] or (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
-        seed_us = us_dir[:15]
-        try:
-            raw_s = yf.download([x["ticker"] for x in seed_us], period="1y", group_by="ticker", threads=True, progress=False, auto_adjust=True)
-        except Exception:
-            raw_s = None
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            def _seed_u(it):
-                df_s = raw_s[it["ticker"]].dropna(subset=["Close"]) if raw_s is not None else None
-                return scan_one_us_stock(it, df_s, 0.0, now_init)
-            for r in ex.map(_seed_u, seed_us):
-                if r:
-                    store["US"][r["ticker"]] = r
-        persist_scan_cache(store)
+if len(store["US"]) < 40:
+    now_init = store["updatedAt"] or (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
+    seed_us = us_dir[:60]
+    try:
+        raw_s = yf.download([x["ticker"] for x in seed_us], period="1y", group_by="ticker", threads=True, progress=False, auto_adjust=True)
+    except Exception:
+        raw_s = None
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        def _seed_u(it):
+            df_s = raw_s[it["ticker"]].dropna(subset=["Close"]) if raw_s is not None else None
+            return scan_one_us_stock(it, df_s, 0.0, now_init)
+        for r in ex.map(_seed_u, seed_us):
+            if r:
+                store["US"][r["ticker"]] = r
+    persist_scan_cache(store)
 
-    start_full_universe_scanner(store, kr_dir, us_dir)
+start_full_universe_scanner(store, kr_dir, us_dir)
 
-    if st.query_params.get("rescan") == "1":
-        with store["lock"]:
-            store["KR"].clear()
-            store["US"].clear()
-        try:
-            if os.path.exists(SCAN_CACHE_FILE):
-                os.remove(SCAN_CACHE_FILE)
-            del st.query_params["rescan"]
-        except Exception:
-            pass
-        st.rerun()
+if st.query_params.get("rescan") == "1":
+    with store["lock"]:
+        store["KR"].clear()
+        store["US"].clear()
+    try:
+        if os.path.exists(SCAN_CACHE_FILE):
+            os.remove(SCAN_CACHE_FILE)
+        del st.query_params["rescan"]
+    except Exception:
+        pass
+    st.rerun()
 
-    query_str = st.query_params.get("q", "").strip()
-    open_id = st.query_params.get("open", "").strip()
-    lookup_warn = ""
+query_str = st.query_params.get("q", "").strip()
+open_id = st.query_params.get("open", "").strip()
+lookup_warn = ""
 
-    if query_str:
-        up_q = query_str.upper()
-        hit_dir = next((x for x in (kr_dir + us_dir) if up_q in (x["ticker"].upper(), x["name"].upper())), None) or \
-                  next((x for x in (kr_dir + us_dir) if up_q in x["searchKeys"]), None)
-        if hit_dir:
-            tk = hit_dir["ticker"]
-            mk = hit_dir["market"]
-            if mk == "KR" and tk not in store["KR"]:
-                rec_new = scan_one_kr_stock(hit_dir, 0.0, store["updatedAt"] or "실시간")
-                if rec_new:
-                    store["KR"][tk] = rec_new
-            elif mk == "US" and tk not in store["US"]:
-                df_u = yf.download(tk, period="1y", progress=False, auto_adjust=True)
-                if isinstance(df_u.columns, pd.MultiIndex):
-                    df_u.columns = df_u.columns.get_level_values(0)
-                rec_new = scan_one_us_stock(hit_dir, df_u.dropna(subset=["Close"]), 0.0, store["updatedAt"] or "실시간")
-                if rec_new:
-                    store["US"][tk] = rec_new
-            open_id = f"{mk}:{tk}"
-        else:
-            lookup_warn = f"'{query_str}' 종목을 전종목 디렉토리에서 찾지 못했습니다."
+if query_str:
+    up_q = query_str.upper()
+    hit_dir = next((x for x in (kr_dir + us_dir) if up_q in (x["ticker"].upper(), x["name"].upper())), None) or \
+              next((x for x in (kr_dir + us_dir) if up_q in x["searchKeys"]), None)
+    if hit_dir:
+        tk = hit_dir["ticker"]
+        mk = hit_dir["market"]
+        if mk == "KR" and tk not in store["KR"]:
+            rec_new = scan_one_kr_stock(hit_dir, 0.0, store["updatedAt"] or "실시간")
+            if rec_new:
+                store["KR"][tk] = rec_new
+        elif mk == "US" and tk not in store["US"]:
+            df_u = yf.download(tk, period="1y", progress=False, auto_adjust=True)
+            if isinstance(df_u.columns, pd.MultiIndex):
+                df_u.columns = df_u.columns.get_level_values(0)
+            rec_new = scan_one_us_stock(hit_dir, df_u.dropna(subset=["Close"]), 0.0, store["updatedAt"] or "실시간")
+            if rec_new:
+                store["US"][tk] = rec_new
+        open_id = f"{mk}:{tk}"
+    else:
+        lookup_warn = f"'{query_str}' 종목을 전종목 디렉토리에서 찾지 못했습니다."
 
-    detail_news = {}
-    if open_id and ":" in open_id:
-        d_mkt, d_tk = open_id.split(":", 1)
-        detail_news[d_tk] = fetch_kr_news_and_disclosures(d_tk) if d_mkt == "KR" else fetch_us_news(d_tk)
+detail_news = {}
+if open_id and ":" in open_id:
+    d_mkt, d_tk = open_id.split(":", 1)
+    detail_news[d_tk] = fetch_kr_news_and_disclosures(d_tk) if d_mkt == "KR" else fetch_us_news(d_tk)
 
-    kr_stocks_list = list(store["KR"].values())
-    us_stocks_list = list(store["US"].values())
+kr_stocks_list = list(store["KR"].values())
+us_stocks_list = list(store["US"].values())
 
-    payload_json = json.dumps({
-        "KR": {
-            "ok": True,
-            "source": f"국내 전종목 스캐너 ({len(kr_stocks_list):,} / {len(kr_dir):,}개 스캔 완료)",
-            "fetchedAt": store["updatedAt"],
-            "verifiedDb": {"updatedAt": store["updatedAt"], "stocks": kr_stocks_list}
-        },
-        "US": {
-            "ok": True,
-            "source": f"미국 전종목 스캐너 ({len(us_stocks_list):,} / {len(us_dir):,}개 스캔 완료)",
-            "fetchedAt": store["updatedAt"],
-            "verifiedDb": {"updatedAt": store["updatedAt"], "stocks": us_stocks_list}
-        },
-        "DIR": kr_dir + us_dir,
-        "DETAIL_NEWS": detail_news,
-        "SCAN_STATUS": {
-            "running": store["running"],
-            "krDone": len(kr_stocks_list),
-            "krTotal": len(kr_dir),
-            "usDone": len(us_stocks_list),
-            "usTotal": len(us_dir)
-        },
-        "UPDATED_AT": store["updatedAt"],
-        "OPEN": open_id,
-        "LOOKUP_WARN": lookup_warn,
-        "GEMINI_KEY": gemini_api_key
-    }, ensure_ascii=False).replace("</", "<\\/")
+payload_json = json.dumps({
+    "KR": {
+        "ok": True,
+        "source": f"국내 전종목 스캐너 ({len(kr_stocks_list):,} / {len(kr_dir):,}개 스캔 완료)",
+        "fetchedAt": store["updatedAt"],
+        "verifiedDb": {"updatedAt": store["updatedAt"], "stocks": kr_stocks_list}
+    },
+    "US": {
+        "ok": True,
+        "source": f"미국 전종목 스캐너 ({len(us_stocks_list):,} / {len(us_dir):,}개 스캔 완료)",
+        "fetchedAt": store["updatedAt"],
+        "verifiedDb": {"updatedAt": store["updatedAt"], "stocks": us_stocks_list}
+    },
+    "DIR": kr_dir + us_dir,
+    "DETAIL_NEWS": detail_news,
+    "SCAN_STATUS": {
+        "running": store["running"],
+        "krDone": len(kr_stocks_list),
+        "krTotal": len(kr_dir),
+        "usDone": len(us_stocks_list),
+        "usTotal": len(us_dir)
+    },
+    "UPDATED_AT": store["updatedAt"],
+    "OPEN": open_id,
+    "LOOKUP_WARN": lookup_warn,
+    "GEMINI_KEY": gemini_api_key
+}, ensure_ascii=False).replace("</", "<\\/")
 
-    # =========================================================
-    # 6. 프론트엔드 (기존 포맷 100% 유지 + 오류 3건 수정)
-    # =========================================================
-    full_html = f"""<!DOCTYPE html>
+# =========================================================
+# 6. 프론트엔드 (클릭 즉시 차트 표출 + Gemini AI + 3년 백테스트)
+# =========================================================
+full_html = f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -2189,8 +2199,4 @@ try:
 </body>
 </html>"""
 
-    components.html(full_html, height=900, scrolling=False)
-
-except Exception as e:
-    st.error("앱 실행 중 오류가 발생했습니다. 아래 상세 로그를 확인해 주세요.")
-    st.code(traceback.format_exc())
+components.html(full_html, height=900, scrolling=False)

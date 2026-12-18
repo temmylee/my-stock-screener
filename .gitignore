@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets
+.env
+.streamlit/secrets.toml
+
+# Local scan cache
+.full_scan_cache.json
+.full_scan_cache.json.tmp
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

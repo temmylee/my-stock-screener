@@ -212,7 +212,7 @@ def get_all_market_directories():
 
     return list(kr_map.values()), list(us_map.values())
 
-# 4. 전종목 스캐너 (OOM 방지: max_workers=4, 배치 20, 일봉 210일 압축)
+# 4. 전종목 스캐너 (OOM 방지: max_workers=4, 배치 20, 450일로 MA 계산 후 210일 압축 저장)
 SCAN_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".full_scan_cache.json")
 
 def naver_json(code, path):
@@ -239,7 +239,7 @@ def t_sum4(tbl, name):
     vals = (tbl.get(name) or [])[-4:]
     return sum(vals) if len(vals) == 4 and all(v is not None for v in vals) else None
 
-def fetch_naver_bars_fast(code, count=260):
+def fetch_naver_bars_fast(code, count=450):
     try:
         r = requests.get(f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count={count}&requestType=0", headers=UA, timeout=4)
         rows = []
@@ -280,7 +280,7 @@ def fetch_us_news(yf_ticker):
 
 def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
     code, name, indices = meta_item["ticker"], meta_item["name"], meta_item["indices"]
-    rows = fetch_naver_bars_fast(code, count=260)
+    rows = fetch_naver_bars_fast(code, count=450)
     if not rows: return None
     closes, highs, vols = np.array([r[4] for r in rows], dtype=float), np.array([r[2] for r in rows], dtype=float), np.array([r[5] for r in rows], dtype=float)
     price = float(meta_item.get("price") or closes[-1])
@@ -349,8 +349,21 @@ def scan_one_kr_stock(meta_item, bench_ret_6m, now_str):
         if statuses[k_s] == "PASS": pipe_stage = idx_s
         else: break
 
-    bars_list = [{"date": f"{r[0][:4]}-{r[0][4:6]}-{r[0][6:8]}", "open": round(r[1], 2), "high": round(r[2], 2), "low": round(r[3], 2), "close": round(r[4], 2), "volume": r[5]} for r in rows[-210:]]
-    if bars_list: bars_list[-1]["close"] = round(price, 2)
+    # 450일 전체로 MA50/150/200 미리 계산 후 최근 210일만 담아 전송 (이평선이 앞쪽부터 끝까지 표시됨)
+    bars_list = []
+    start_i = max(0, len(rows) - 210)
+    for i in range(start_i, len(rows)):
+        r = rows[i]
+        m50 = round(float(np.mean(closes[max(0, i - 49):i + 1])), 2) if i >= 49 else None
+        m150 = round(float(np.mean(closes[max(0, i - 149):i + 1])), 2) if i >= 149 else None
+        m200 = round(float(np.mean(closes[max(0, i - 199):i + 1])), 2) if i >= 199 else None
+        bars_list.append({
+            "date": f"{r[0][:4]}-{r[0][4:6]}-{r[0][6:8]}",
+            "open": round(r[1], 2), "high": round(r[2], 2), "low": round(r[3], 2),
+            "close": round(price if i == len(rows) - 1 else r[4], 2), "volume": r[5],
+            "ma50": m50, "ma150": m150, "ma200": m200
+        })
+
     return {
         "id": f"KR:{code}", "market": "KR", "exchange": indices[0], "session": "KRX", "ticker": code, "name": name, "engName": name,
         "sector": "KRX 보통주", "indices": indices, "fetchedAt": now_str, "dataComplete": all(v is not None for v in (psr, roe, debt, ocf)),
@@ -433,7 +446,21 @@ def scan_one_us_stock(meta_item, df_bars, bench_ret_6m, now_str):
         if statuses[k_s] == "PASS": pipe_stage = idx_s
         else: break
 
-    bars_list = [{"date": str(dt)[:10], "open": round(float(r["Open"]), 2), "high": round(float(r["High"]), 2), "low": round(float(r["Low"]), 2), "close": round(float(r["Close"]), 2), "volume": float(r["Volume"])} for dt, r in df_bars.tail(210).iterrows()]
+    bars_list = []
+    start_i = max(0, len(df_bars) - 210)
+    for i in range(start_i, len(df_bars)):
+        dt = df_bars.index[i]
+        r = df_bars.iloc[i]
+        m50 = round(float(np.mean(closes[max(0, i - 49):i + 1])), 2) if i >= 49 else None
+        m150 = round(float(np.mean(closes[max(0, i - 149):i + 1])), 2) if i >= 149 else None
+        m200 = round(float(np.mean(closes[max(0, i - 199):i + 1])), 2) if i >= 199 else None
+        bars_list.append({
+            "date": str(dt)[:10],
+            "open": round(float(r["Open"]), 2), "high": round(float(r["High"]), 2),
+            "low": round(float(r["Low"]), 2), "close": round(float(r["Close"]), 2), "volume": float(r["Volume"]),
+            "ma50": m50, "ma150": m150, "ma200": m200
+        })
+
     return {
         "id": f"US:{sym}", "market": "US", "exchange": indices[0], "session": "US", "ticker": sym, "name": name, "engName": name,
         "sector": sector, "indices": indices, "fetchedAt": now_str, "dataComplete": all(v is not None for v in (psr, roe, debt, ocf)),
@@ -481,7 +508,7 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
         try:
             bench_kr, bench_us = 0.0, 0.0
             try:
-                b_raw = yf.download(["^KS11", "^GSPC"], period="1y", group_by="ticker", progress=False)
+                b_raw = yf.download(["^KS11", "^GSPC"], period="2y", group_by="ticker", progress=False)
                 for m_k, b_sym in [("KR", "^KS11"), ("US", "^GSPC")]:
                     bdf = b_raw[b_sym].dropna(subset=["Close"])
                     if len(bdf) >= 126:
@@ -500,7 +527,7 @@ def start_full_universe_scanner(store, kr_dir, us_dir):
             if us_todo:
                 for start_i in range(0, len(us_todo), 20):
                     sub = us_todo[start_i:start_i + 20]
-                    try: raw_us = yf.download([x["ticker"] for x in sub], period="1y", group_by="ticker", threads=True, progress=False, auto_adjust=True)
+                    try: raw_us = yf.download([x["ticker"] for x in sub], period="2y", group_by="ticker", threads=True, progress=False, auto_adjust=True)
                     except Exception: raw_us = None
                     def proc_us(it):
                         try: df_sub = raw_us[it["ticker"]].dropna(subset=["Close"]) if raw_us is not None else None
@@ -532,7 +559,7 @@ try:
     if len(store["US"]) < 10:
         now_init = store["updatedAt"] or (datetime.utcnow() + timedelta(hours=9)).strftime("%Y.%m.%d %H:%M KST")
         seed_us = us_dir[:15]
-        try: raw_s = yf.download([x["ticker"] for x in seed_us], period="1y", group_by="ticker", threads=True, progress=False, auto_adjust=True)
+        try: raw_s = yf.download([x["ticker"] for x in seed_us], period="2y", group_by="ticker", threads=True, progress=False, auto_adjust=True)
         except Exception: raw_s = None
         with ThreadPoolExecutor(max_workers=4) as ex:
             for r in ex.map(lambda it: scan_one_us_stock(it, raw_s[it["ticker"]].dropna(subset=["Close"]) if raw_s is not None else None, 0.0, now_init), seed_us):
@@ -562,7 +589,7 @@ try:
                 rec_new = scan_one_kr_stock(hit_dir, 0.0, store["updatedAt"] or "실시간")
                 if rec_new: store["KR"][tk] = rec_new
             elif mk == "US" and tk not in store["US"]:
-                df_u = yf.download(tk, period="1y", progress=False, auto_adjust=True)
+                df_u = yf.download(tk, period="2y", progress=False, auto_adjust=True)
                 if isinstance(df_u.columns, pd.MultiIndex): df_u.columns = df_u.columns.get_level_values(0)
                 rec_new = scan_one_us_stock(hit_dir, df_u.dropna(subset=["Close"]), 0.0, store["updatedAt"] or "실시간")
                 if rec_new: store["US"][tk] = rec_new
@@ -584,7 +611,7 @@ try:
         "UPDATED_AT": store["updatedAt"], "OPEN": open_id, "LOOKUP_WARN": lookup_warn, "GEMINI_KEY": gemini_api_key
     }, ensure_ascii=False).replace("</", "<\\/")
 
-    # 6. 프론트엔드 (풀버전 UI/UX 100% 복원)
+    # 6. 프론트엔드 (풀버전 UI + 하단 여백 pb-24 + 차트 천단위 콤마 + 긴 150/200일선)
     full_html = f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -643,7 +670,7 @@ try:
       </div>
     </div>
   </header>
-  <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 py-4 space-y-4"></main>
+  <main id="main-root" class="max-w-7xl mx-auto px-4 sm:px-6 pt-4 pb-24 space-y-4"></main>
   <div id="backtest-modal-root" style="display:none;" class="hidden fixed inset-0 z-[100] bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"></div>
   <div id="ai-drawer-root" style="display:none;" class="fixed top-0 right-0 bottom-0 z-[110] w-full sm:w-[450px] fv-card border-l border-indigo-500/40 shadow-2xl flex flex-col pb-12"></div>
   <script>
@@ -870,15 +897,33 @@ try:
         if (!bars.length) {{ box.innerHTML = "<button type=\\"button\\" data-action=\\"force-rescan\\" class=\\"px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold\\">🔄 재스캔으로 차트 채우기</button>"; return; }}
         box.textContent = "";
         var isKR = stock.market === "KR", isOnyx = state.theme === "onyx";
-        var chart = window.LightweightCharts.createChart(box, {{ autoSize: true, layout: {{ background: {{ type: "solid", color: isOnyx ? "#07090D" : "#FFFFFF" }}, textColor: isOnyx ? "#94A3B8" : "#374151", fontSize: 11 }}, grid: {{ vertLines: {{ color: isOnyx ? "rgba(42,50,65,0.55)" : "rgba(220,216,204,0.65)" }}, horzLines: {{ color: isOnyx ? "rgba(42,50,65,0.55)" : "rgba(220,216,204,0.65)" }} }} }});
+        var chart = window.LightweightCharts.createChart(box, {{
+          autoSize: true,
+          layout: {{ background: {{ type: "solid", color: isOnyx ? "#07090D" : "#FFFFFF" }}, textColor: isOnyx ? "#94A3B8" : "#374151", fontSize: 11 }},
+          grid: {{ vertLines: {{ color: isOnyx ? "rgba(42,50,65,0.55)" : "rgba(220,216,204,0.65)" }}, horzLines: {{ color: isOnyx ? "rgba(42,50,65,0.55)" : "rgba(220,216,204,0.65)" }} }},
+          rightPriceScale: {{ borderColor: isOnyx ? "#2A3241" : "#DCD8CC" }},
+          timeScale: {{ borderColor: isOnyx ? "#2A3241" : "#DCD8CC" }},
+          localization: {{
+            locale: isKR ? "ko-KR" : "en-US",
+            priceFormatter: function (p) {{ return isKR ? Math.round(p).toLocaleString("ko-KR") : "$" + p.toLocaleString("en-US", {{ minimumFractionDigits: 2, maximumFractionDigits: 2 }}); }}
+          }}
+        }});
         chartInstance = chart;
-        var candle = chart.addCandlestickSeries({{ upColor: isKR ? "#DC2626" : "#059669", downColor: isKR ? "#2563EB" : "#DC2626", borderUpColor: isKR ? "#DC2626" : "#059669", borderDownColor: isKR ? "#2563EB" : "#DC2626" }});
+        var candle = chart.addCandlestickSeries({{
+          upColor: isKR ? "#DC2626" : "#059669", downColor: isKR ? "#2563EB" : "#DC2626",
+          borderUpColor: isKR ? "#DC2626" : "#059669", borderDownColor: isKR ? "#2563EB" : "#DC2626",
+          wickUpColor: isKR ? "#DC2626" : "#059669", wickDownColor: isKR ? "#2563EB" : "#DC2626"
+        }});
         candle.priceScale().applyOptions({{ scaleMargins: {{ top: 0.08, bottom: 0.22 }} }});
         candle.setData(bars.map(function (b) {{ return {{ time: b.date, open: b.open, high: b.high, low: b.low, close: b.close }}; }}));
         var vol = chart.addHistogramSeries({{ priceFormat: {{ type: "volume" }}, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false }});
         chart.priceScale("vol").applyOptions({{ scaleMargins: {{ top: 0.82, bottom: 0 }} }});
         vol.setData(bars.map(function (b) {{ return {{ time: b.date, value: b.volume, color: b.close >= b.open ? "rgba(220,38,38,0.35)" : "rgba(37,99,235,0.35)" }}; }}));
-        [[50, "#D97706"], [150, "#7C3AED"], [200, "#059669"]].forEach(function (md) {{ chart.addLineSeries({{ color: md[1], lineWidth: 1.8, priceLineVisible: false, lastValueVisible: false }}).setData(calcSmaLine(bars, md[0])); }});
+        [[50, "ma50", "#D97706"], [150, "ma150", "#7C3AED"], [200, "ma200", "#059669"]].forEach(function (md) {{
+          var pre = bars.filter(function (b) {{ return isNum(b[md[1]]); }}).map(function (b) {{ return {{ time: b.date, value: b[md[1]] }}; }});
+          var data = pre.length > 0 ? pre : calcSmaLine(bars, md[0]);
+          chart.addLineSeries({{ color: md[2], lineWidth: 1.8, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }}).setData(data);
+        }});
         chart.timeScale().setVisibleLogicalRange({{ from: Math.max(0, bars.length - 180), to: bars.length + 3 }});
       }}
 
@@ -886,7 +931,7 @@ try:
         var evals = buildEvaluations(stock), passNow = getDynamicPassCount(stock), tvSym = (stock.market === "KR" ? "KRX:" : (stock.exchange + ":")) + stock.ticker;
         var h = ["<div class=\\"space-y-4\\"><div class=\\"flex flex-wrap items-center justify-between gap-3 fv-card rounded-2xl p-4 sm:p-5\\"><div class=\\"space-y-1\\"><div class=\\"flex flex-wrap items-center gap-2\\"><button type=\\"button\\" data-action=\\"back-to-list\\" class=\\"px-3 py-1 rounded-lg text-xs font-bold fv-sub\\">← 목록으로</button><span class=\\"px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-500/15 fv-blue\\">" + esc(stock.market) + " · " + esc(stock.ticker) + "</span><span class=\\"px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/15 fv-up\\">" + passNow + "/5 관왕</span><button type=\\"button\\" data-action=\\"switch-slot5\\" class=\\"px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-purple-500/15 fv-purple\\">⇄ 5번 대가 전환</button></div><h2 class=\\"text-xl sm:text-2xl font-extrabold\\">" + esc(stock.name) + "</h2></div><div class=\\"flex items-center gap-3\\"><div class=\\"text-right tabular-nums\\"><div class=\\"text-2xl font-extrabold\\">" + fmtPrice(stock.price, stock.market) + "</div><div class=\\"text-xs font-bold " + (isNum(stock.changePct) && stock.changePct >= 0 ? "fv-up" : "fv-down") + "\\">" + fmtPct(stock.changePct, true) + "</div></div><button type=\\"button\\" data-action=\\"ask-ai-about-stock\\" class=\\"px-3.5 py-2.5 rounded-xl text-xs font-extrabold bg-indigo-600 text-white\\">✨ AI 분석 질문</button><button type=\\"button\\" data-action=\\"open-stock-backtest\\" data-ticker=\\"" + esc(stock.ticker) + "\\" data-name=\\"" + esc(stock.name) + "\\" data-market=\\"" + esc(stock.market) + "\\" class=\\"px-3.5 py-2.5 rounded-xl text-xs font-bold bg-amber-500/15 fv-gold\\">📊 백테스트</button></div></div>"];
         h.push("<div class=\\"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs tabular-nums\\">" + buildMetricCardsHtml(stock) + "</div>");
-        h.push("<section class=\\"fv-card rounded-2xl overflow-hidden\\"><div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex justify-between text-xs\\"><span class=\\"font-extrabold\\">📈 일봉 차트 (" + esc(tvSym) + ")</span><a href=\\"https://kr.tradingview.com/chart/?symbol=" + encodeURIComponent(tvSym) + "\\" target=\\"_blank\\" class=\\"fv-blue font-bold\\">TradingView ↗</a></div><div class=\\"w-full h-[380px] relative\\"><div id=\\"lw_chart_box\\" class=\\"w-full h-full flex items-center justify-center text-xs fv-text-muted\\">일봉 차트 불러오는 중…</div></div></section>");
+        h.push("<section class=\\"fv-card rounded-2xl overflow-hidden\\"><div class=\\"px-4 py-3 border-b border-[var(--border-main)] flex justify-between text-xs\\"><span class=\\"font-extrabold\\">📈 일봉 차트 (" + esc(tvSym) + ")</span><a href=\\"https://kr.tradingview.com/chart/?symbol=" + encodeURIComponent(tvSym) + "\\" target=\\"_blank\\" class=\\"fv-blue font-bold\\">TradingView ↗</a></div><div class=\\"w-full h-[380px] relative\\"><div class=\\"absolute top-2 left-3 z-10 flex gap-3 text-[11px] font-bold pointer-events-none\\"><span class=\\"fv-gold\\">━ 50일선</span><span class=\\"fv-purple\\">━ 150일선</span><span class=\\"fv-up\\">━ 200일선</span></div><div id=\\"lw_chart_box\\" class=\\"w-full h-full flex items-center justify-center text-xs fv-text-muted\\">일봉 차트 불러오는 중…</div></div></section>");
         h.push("<div class=\\"grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4\\">");
         for (var i = 0; i < evals.length; i++) {{
           var ev = evals[i];
@@ -913,7 +958,7 @@ try:
         var trades = []; if (!Array.isArray(bars) || bars.length < 30) return trades;
         var pos = null;
         for (var i = Math.min(50, Math.floor(bars.length / 3)); i < bars.length; i++) {{
-          var b = bars[i], sma50 = calcSmaAt(bars, i, 50), sma200 = calcSmaAt(bars, i, 200);
+          var b = bars[i], sma50 = b.ma50 || calcSmaAt(bars, i, 50), sma200 = b.ma200 || calcSmaAt(bars, i, 200);
           if (!pos) {{
             if (sma50 && b.close > sma50 && (!sma200 || b.close > sma200)) pos = {{ entryDate: b.date, avgPrice: b.close }};
             continue;
@@ -1087,7 +1132,7 @@ try:
 </body>
 </html>"""
 
-    components.html(full_html, height=900, scrolling=False)
+    components.html(full_html, height=1000, scrolling=False)
 
 except Exception as e:
     st.error("앱 실행 중 오류가 발생했습니다. 아래 상세 로그를 확인해 주세요.")
